@@ -466,6 +466,44 @@ judged metrics whatever it turns out to be. Above ~0.8 the automated numbers
 stand alone; 0.6–0.8 is usable with the caveat stated; below 0.6 means the
 judge prompt needs work, which is itself a result.
 
+### Two golden sets, and why the second one exists
+
+`evalkit/golden/golden_set.jsonl` is the 66-question set the harness was
+built around. After three fine-tuning runs a 1.5B model scores 28/28 on its
+SQL arm, so it can no longer rank anything: it is saturated, and a saturated
+benchmark reports confidence rather than quality.
+
+`evalkit/golden/hard_set.jsonl` is 25 items in 13 categories the training
+generator cannot produce — comparisons against the overall average,
+aggregates of aggregates, `HAVING` then rank, repeat-visit reasoning,
+within-group percentages, conditional pivots, window functions, a median via
+`OFFSET`, date arithmetic, and three unanswerable questions that look
+answerable. Run it with `make eval-hard`.
+
+A test enforces the separation: zero queries shared with the training set,
+and no question above 0.70 similarity to one (the easy set now sits at 0.89).
+Without that, "harder set" degrades into the same set reworded.
+
+| | easy set | hard set |
+| --- | --- | --- |
+| hosted Llama | 0.893 | **0.857** |
+| Qwen2.5-Coder-1.5B base | 0.821 | 0.273 |
+| Qwen2.5-Coder-1.5B + LoRA | **1.000** | **0.364** |
+
+The second column is the honest one. A fine-tuned 1.5B matches a hosted 70B
+on questions its training anticipated and collapses on questions it did not.
+What transfers is the reliability: malformed SQL falls from 0.273 to 0.045.
+The useful conclusion is a router — small model for the routine majority,
+large model for anything structurally unfamiliar — not a replacement.
+
+**And the refusal items found a real problem.** `hallucinated` is 1.000 on
+the hard set: asked which doctor has the best patient recovery rate, against
+a schema with no outcome column at all, the pipeline answered *"Doctor
+Melissa Brown... **100.00 %** recovery rate across **7** admissions"*. The
+SQL arm has no refusal path and attempts everything routed to it. That was a
+known gap; it is now a measured one, and it is the most important thing in
+this README.
+
 ### The CI gate
 
 `.github/workflows/eval.yml` runs the full golden set with the deterministic

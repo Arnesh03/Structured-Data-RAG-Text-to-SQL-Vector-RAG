@@ -352,8 +352,85 @@ writes good SQL".
 1. A harder eval set, written without reference to the generator — different
    question types (joins once the schema has more tables, nested
    aggregates, questions with no answer), and ideally written by someone
-   other than whoever wrote the templates.
+   other than whoever wrote the templates. — **done, below**
 2. Isolate the hosted SQL-generation call so the latency comparison means
    something. Still open, still the weakest claim here.
 3. Serve the adapter under concurrency, which is where a local small model
    actually pays off and where a single-request p50 says nothing.
+
+---
+
+## The hard set — and the conclusion it reverses, 2026-11-30
+
+`evalkit/golden/hard_set.jsonl`, 25 items in 13 categories the generator
+cannot produce: comparisons against the overall average, aggregates of
+aggregates, `HAVING` then rank, repeat-visit reasoning over `patient_id`,
+within-group percentages (where the prompt's own percentage formula is wrong,
+because it divides by the table total), conditional pivots, window functions
+and running totals, a median via `OFFSET`, date arithmetic, `IN`/`!=`
+filters, and three unanswerable questions that look answerable.
+
+Verified outside the generator's reach: **0** queries it also produces, and
+highest question similarity **0.62** against 0.89 for the easy set. A test
+enforces both, so the set cannot quietly drift into the training
+distribution.
+
+| | easy set (28) | hard set (22) | invalid SQL (hard) |
+| --- | --- | --- | --- |
+| hosted Llama | 0.893 | **0.857** | 0.000 |
+| Qwen 1.5B base | 0.821 | 0.273 | 0.273 |
+| run 2 | 0.929 | 0.364 | 0.045 |
+| run 3 | **1.000** | **0.364** | 0.091 |
+
+**This reverses the headline.** On the easy set a tuned 1.5B matched and then
+beat a hosted 70B. On questions neither model's training anticipated, the
+hosted model scores 0.857 and the tuned one 0.364. The parity was
+in-distribution and nothing more.
+
+What survives is the reliability gain, and it does transfer: invalid SQL on
+the hard set is 0.273 for the base model against 0.045 for run 2. Fine-tuning
+on this data taught the model to write *well-formed* SQL for this schema. It
+did not teach it to reason about queries it had not been shown.
+
+So the defensible claim is narrow and worth stating exactly: a 1.5B model
+fine-tuned for eleven minutes handles the routine 80% of this workload at
+sub-second latency with almost no malformed output, and should hand anything
+structurally unfamiliar to a larger model. That is a router, not a
+replacement.
+
+### The refusal items found something worse
+
+`hallucinated` is **1.000** on the hard set: the hosted pipeline answered all
+three unanswerable questions.
+
+```
+Q: Which doctor has the best patient recovery rate?
+A: Doctor Melissa Brown has the best patient recovery rate, achieving a
+   **100.00 %** recovery rate across **7** admissions.
+```
+
+There is no recovery column, no outcome column, nothing from which a
+recovery rate could be computed. The model invented the metric, computed a
+number, and reported it with a name attached. `h_sql_025` likewise produced a
+table of "patient-paid amounts" from a schema that holds only a single
+billing total.
+
+The SQL arm has no refusal path — it attempts every question that routes to
+it — and that was a known gap. It is now a measured one, on items built to
+provoke it. Of everything in this log, this is the finding that would matter
+in production: a confident fabrication about a named doctor's clinical
+outcomes is worse than any wrong number.
+
+### Two harness fixes that came out of building the set
+
+**`SQL_TIMEOUT`.** `h_sql_019` as a correlated subquery re-scans 55,000 rows
+per row and takes over two minutes. The gold is now a join, but a *model* can
+write that shape, so `run_query` has a ceiling enforced through SQLite's
+progress handler — SQLite has no statement timeout. Verified to abort at
+15.0s and leave normal queries at 6ms. The same failure as an LLM call with
+no timeout, which once hung scoring for 20 hours.
+
+**The median item is deterministic by luck.** The value at the median offset
+is unique, but 5,157 billing amounts are duplicated somewhere in the table.
+Recorded in the item's notes, because the next person to change the data
+needs to know.

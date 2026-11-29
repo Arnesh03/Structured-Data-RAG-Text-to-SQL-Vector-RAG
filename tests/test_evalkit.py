@@ -6,6 +6,7 @@ harness grades the pipeline; these grade the harness, and a metric nobody
 tested is a number nobody should trust.
 """
 import json
+import pathlib
 import sys
 from types import SimpleNamespace
 
@@ -455,7 +456,11 @@ def test_no_gold_query_cuts_a_top_n_inside_a_tie():
 
     from sql_chain import run_query
 
-    for record in GoldenSet.load().records:
+    from evalkit.dataset import GOLDEN_DIR
+
+    records = [r for path in sorted(GOLDEN_DIR.glob("*.jsonl"))
+               for r in GoldenSet.load(path).records]
+    for record in records:
         if not (record.gold_sql and "limit" in record.gold_sql.lower()):
             continue
         match = re.search(r"limit\s+(\d+)", record.gold_sql, re.I)
@@ -475,6 +480,48 @@ def test_no_gold_query_cuts_a_top_n_inside_a_tie():
             f"{record.id}: the row at the LIMIT boundary ties with the one "
             f"after it ({last_in}), so which rows come back is arbitrary"
         )
+
+
+def test_the_hard_set_is_outside_the_generator_reach():
+    """
+    An eval set the training generator can also produce is not a harder set,
+    it is the same set with new wording. The easy set now sits at 0.89
+    question similarity to training data and is saturated; this one has to
+    stay well clear.
+    """
+    import json
+
+    from evalkit.dataset import GOLDEN_DIR
+    from finetune.make_dataset import jaccard, sql_core, tokens
+
+    hard_path = GOLDEN_DIR / "hard_set.jsonl"
+    if not hard_path.exists():
+        pytest.skip("no hard set")
+    train_path = pathlib.Path("finetune/data/train.jsonl")
+    if not train_path.exists():
+        pytest.skip("training data not generated")
+
+    hard = [r for r in GoldenSet.load(hard_path).records if r.gold_sql]
+    train = [json.loads(line) for line in train_path.read_text().splitlines()]
+
+    cores = {sql_core(p["sql"]) for p in train}
+    assert not [r.id for r in hard if sql_core(r.gold_sql) in cores]
+
+    worst = max(max(jaccard(tokens(r.question), tokens(p["question"])) for p in train)
+                for r in hard)
+    assert worst < 0.70, f"a hard item is {worst:.2f} similar to a training question"
+
+
+def test_the_hard_set_tests_refusal():
+    from evalkit.dataset import GOLDEN_DIR
+
+    hard_path = GOLDEN_DIR / "hard_set.jsonl"
+    if not hard_path.exists():
+        pytest.skip("no hard set")
+    records = GoldenSet.load(hard_path).records
+    unanswerable = [r for r in records if not r.answerable]
+    assert len(unanswerable) >= 3, "a hard set with no refusals tests only recall"
+    assert all(r.gold_sql is None for r in unanswerable)
 
 
 # ── Diagnosis: why the SQL arm failed ─────────────────────────────────

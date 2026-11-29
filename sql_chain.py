@@ -11,13 +11,14 @@ real table or chart from the same data the model summarized.
 """
 import re
 import sqlite3
+import time
 from functools import lru_cache
 
 from langchain_community.utilities import SQLDatabase
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 
-from config import DB_PATH, SQL_MAX_ROWS
+from config import DB_PATH, SQL_MAX_ROWS, SQL_TIMEOUT
 from llm import get_llm
 
 
@@ -164,10 +165,28 @@ def run_query(query: str) -> tuple[list[str], list[list]]:
     on the SQL text is a first line of defence rather than the only one.
     """
     conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
+
+    # A generated query can be valid, correct and quadratic. "Admissions
+    # longer than the average for their admission type", written as a
+    # correlated subquery, re-scans 55,000 rows per row and takes minutes.
+    # SQLite has no statement timeout, but the progress handler runs every N
+    # virtual-machine instructions and aborts the statement when it returns
+    # non-zero, which is the only ceiling available from Python. Without one,
+    # a single pathological query stalls an entire eval run - the same
+    # failure mode as an LLM call with no timeout.
+    deadline = time.monotonic() + SQL_TIMEOUT
+    conn.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, 10_000)
+
     try:
         cursor = conn.execute(query)
         columns = [d[0] for d in cursor.description] if cursor.description else []
         rows = [list(r) for r in cursor.fetchall()]
+    except sqlite3.OperationalError as exc:
+        if time.monotonic() > deadline:
+            raise TimeoutError(
+                f"query exceeded SQL_TIMEOUT of {SQL_TIMEOUT}s and was aborted"
+            ) from exc
+        raise
     finally:
         conn.close()
     return columns, rows

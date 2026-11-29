@@ -1,0 +1,22 @@
+{"question_id": "h_sql_001", "question": "How many admissions were billed above the overall average billing amount?"}
+{"question_id": "h_sql_002", "question": "Which medical conditions have an average length of stay above the overall average?"}
+{"question_id": "h_sql_003", "question": "What is the average number of admissions per hospital?"}
+{"question_id": "h_sql_004", "question": "Among hospitals with more than 20 admissions, which has the highest average billing amount?"}
+{"question_id": "h_sql_005", "question": "How many patients were admitted more than once?"}
+{"question_id": "h_sql_006", "question": "What is the highest number of admissions recorded for a single patient?"}
+{"question_id": "h_sql_007", "question": "For each medical condition, what percentage of its admissions were emergencies?"}
+{"question_id": "h_sql_008", "question": "For each insurance provider, how many admissions had normal, abnormal and inconclusive results?"}
+{"question_id": "h_sql_009", "question": "What is the running total of admissions by year, in chronological order?"}
+{"question_id": "h_sql_010", "question": "What is the median billing amount?"}
+{"question_id": "h_sql_011", "question": "How many admissions happened in the first quarter of 2023?"}
+{"question_id": "h_sql_012", "question": "How many elective or urgent admissions had abnormal test results?"}
+{"question_id": "h_sql_013", "question": "How many admissions were not for cancer and not covered by Medicare?"}
+{"question_id": "h_sql_014", "question": "Which insurance providers bill above the overall average billing per day?"}
+{"question_id": "h_sql_015", "question": "How many medical conditions have more than 9000 admissions?"}
+{"question_id": "h_sql_016", "question": "Rank the admission types by total billing amount, highest first."}
+{"question_id": "h_sql_017", "question": "What is the average number of admissions per patient?"}
+{"question_id": "h_sql_018", "question": "For each year, what percentage of admissions were for cancer, in chronological order?"}
+{"question_id": "h_sql_019", "question": "How many admissions had a length of stay longer than the average for their admission type?"}
+{"question_id": "h_sql_020", "question": "How many admissions were discharged in a different year from the one they were admitted in?"}
+{"question_id": "h_sql_021", "question": "What is the total billing amount for emergency admissions versus all other admissions?"}
+{"question_id": "h_sql_022", "question": "Among age groups with more than 5000 admissions, which has the longest average stay?"}
