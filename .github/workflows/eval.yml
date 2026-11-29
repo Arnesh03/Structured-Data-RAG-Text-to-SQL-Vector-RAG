@@ -80,7 +80,10 @@ jobs:
           key: corpus-${{ hashFiles('corpus.py') }}
       - name: Fetch the real corpus
         if: steps.corpus-cache.outputs.cache-hit != 'true'
-        run: python corpus.py
+        # --strict: a skipped download is fine at a terminal and wrong here.
+        # Without it a dead link leaves the gate indexing generated chunks
+        # and the failure surfaces three steps later as a corpus mismatch.
+        run: python corpus.py --strict
 
       - name: Cache the FAISS index and judge verdicts
         uses: actions/cache@v4
@@ -99,10 +102,18 @@ jobs:
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         run: |
+          # Fail, do not skip. This step exited 0 without running twice in a
+          # row and reported a green tick both times, which is the precise
+          # failure the gate exists to prevent: a check that certifies
+          # nothing. Forks are excluded by the job's `if:` above, so a
+          # missing key here means the repository is misconfigured.
           if [ -z "$GROQ_API_KEY" ]; then
-            echo "No GROQ_API_KEY secret set; skipping the gate."
-            echo "Add one in Settings -> Secrets to turn this on."
-            exit 0
+            echo "FAILED: no GROQ_API_KEY secret, so the gate cannot run."
+            echo "The pipeline needs an LLM for routing, SQL and answers;"
+            echo "there is no key-free version of it to fall back to."
+            echo "Add the secret under Settings -> Secrets and variables ->"
+            echo "Actions, named exactly GROQ_API_KEY."
+            exit 1
           fi
           python -m evalkit.runner --config configs/baseline.yaml
           python -m evalkit.score --no-judge

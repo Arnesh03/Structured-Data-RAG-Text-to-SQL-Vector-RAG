@@ -145,6 +145,11 @@ def fetch(force: bool = False) -> list[str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Fetch the real policy corpus.")
     parser.add_argument("--force", action="store_true", help="re-download everything")
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="exit non-zero unless every document arrived (use this in CI)",
+    )
     args = parser.parse_args()
 
     print(f"Fetching the real corpus into {POLICIES_DIR}")
@@ -154,6 +159,19 @@ def main() -> int:
     print(f"\n{len(have)}/{len(REAL_DOCUMENTS)} real documents present.")
     if have:
         print("Rebuild the index to pick them up:  make rebuild")
+
+    # Skipping a dead link is right at a terminal, where the operator reads
+    # the output and decides. It is wrong unattended: a government host that
+    # 404s would leave CI indexing the generated chunks, and the failure
+    # would surface three steps later as an unexplained corpus mismatch.
+    # --strict puts the error where the cause is.
+    if args.strict and len(have) < len(REAL_DOCUMENTS):
+        missing = [name for name in REAL_DOCUMENTS if name not in have]
+        print("\nFAILED: --strict, and these never arrived:")
+        for name in missing:
+            print(f"  {name}  <- {REAL_DOCUMENTS[name][1]}")
+        return 1
+
     return 0
 
 
