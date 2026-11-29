@@ -25,6 +25,14 @@ from evalkit.gate import (
     comparable,
     compare,
 )
+from evalkit.diagnose import (
+    COLUMNS,
+    ORDER,
+    ROUNDING,
+    SCALING,
+    SEMANTIC,
+    classify,
+)
 from evalkit.judge_validate import cohens_kappa
 from evalkit.store import TraceStore
 
@@ -392,6 +400,65 @@ def test_safety_metrics_are_held_to_a_tighter_bar():
 
     failures, _ = compare({"faithfulness": 0.90}, {"faithfulness": 0.90 - between})
     assert failures == [], "an ordinary metric at the same delta must not"
+
+
+# ── Diagnosis: why the SQL arm failed ─────────────────────────────────
+
+def test_a_rounded_answer_is_diagnosed_as_rounding():
+    """
+    The one that mattered: 9 of 13 failures in the baseline run were this.
+    The model writes ROUND(avg, 2); the comparator compares at 4 decimals.
+    """
+    cause = classify(
+        [("Asthma", 15.682142857)],
+        [("Asthma", 15.68)],
+        "SELECT medical_condition, AVG(x) FROM t GROUP BY medical_condition",
+    )
+    assert cause == ROUNDING
+
+
+def test_order_is_checked_before_rounding():
+    """
+    Regression test for a bug in the first version of this file. Every check
+    below ORDER sorts rows to ignore their sequence, so a difference that is
+    ONLY sequence also satisfies the rounding check - and gets the wrong
+    label, which would send someone looking for a rounding bug that is not
+    there.
+    """
+    gold = [(2019, 7300), (2020, 11172)]
+    predicted = [(2020, 11172), (2019, 7300)]
+    assert classify(gold, predicted, "SELECT y, n FROM t ORDER BY y") == ORDER
+
+
+def test_row_order_is_ignored_when_the_gold_query_does_not_order():
+    # Without ORDER BY the gold query does not specify a sequence, so a
+    # different one is not a difference at all; it reaches the next bucket.
+    gold = [("a", 1.0), ("b", 2.0)]
+    predicted = [("b", 2.0), ("a", 1.0)]
+    assert classify(gold, predicted, "SELECT k, v FROM t") == ROUNDING
+
+
+def test_a_percentage_against_a_fraction_is_diagnosed_as_scaling():
+    assert classify([(0.3354,)], [(33.54,)], "SELECT share FROM t") == SCALING
+
+
+def test_a_wider_prediction_is_diagnosed_as_extra_columns():
+    gold = [("Male", 4574), ("Female", 4566)]
+    predicted = [("Male", 4574, 4112, 50.04), ("Female", 4566, 4155, 49.96)]
+    assert classify(gold, predicted, "SELECT gender, n FROM t") == COLUMNS
+
+
+def test_a_real_disagreement_is_not_explained_away():
+    # COUNT(*) against COUNT(DISTINCT patient_id): different numbers, same
+    # shape, no formatting story. This bucket is the only one a better model
+    # could empty, so nothing else may leak into it.
+    gold = [("PLC Williams", 14), ("Smith Group", 11)]
+    predicted = [("PLC Williams", 10), ("Smith Group", 8)]
+    assert classify(gold, predicted, "SELECT hospital, n FROM t") == SEMANTIC
+
+
+def test_an_empty_prediction_is_semantic_not_formatting():
+    assert classify([("a", 1)], [], "SELECT k, v FROM t") == SEMANTIC
 
 
 # ── Comparability: is this delta even meaningful? ─────────────────────

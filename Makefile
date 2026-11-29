@@ -94,5 +94,8 @@ eval-judge-export: ## export 50 answers to label by hand, judge verdict hidden
 eval-kappa:     ## report judge-vs-human agreement from your labels
 	$(PY) -m evalkit.judge_validate
 
+eval-diagnose:  ## explain WHY the SQL arm failed, by cause
+	$(PY) -m evalkit.diagnose
+
 eval-save-baseline: ## commit the latest run's metrics as the CI gate baseline
 	$(PY) -m evalkit.report --save-baseline
