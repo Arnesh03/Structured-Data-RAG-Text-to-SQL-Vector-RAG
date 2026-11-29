@@ -62,6 +62,13 @@ AGGREGATES = {"AVG": "average", "SUM": "total", "MIN": "lowest", "MAX": "highest
 # At most this many phrasings per distinct query.
 PARAPHRASE_CAP = 3
 
+# Comparison filters: (column, thresholds, how the question words it).
+NUMERIC_FILTERS = [
+    ("age", (40, 50, 60, 70), "patients older than {n}"),
+    ("length_of_stay_days", (7, 10, 20), "stays longer than {n} days"),
+    ("billing_amount", (10000, 25000, 40000), "bills over {n} dollars"),
+]
+
 # How many distinct values to draw per column. The wide ones carry most of
 # the filter variety, so they get more.
 VALUE_LIMITS = {"hospital": 25, "doctor": 25}
@@ -122,6 +129,78 @@ def top_n(dimension: str, dim_label: str, metric: str, aggregate: str,
     return [
         (f"Which {n} {dim_label}s have the {word} {metric_label}?", sql),
         (f"List the top {n} {dim_label}s by {word} {metric_label}.", sql),
+    ]
+
+
+def single_top(dimension: str, dim_label: str, metric: str,
+               aggregate: str) -> list[tuple[str, str]]:
+    """
+    "Which X has the highest Y?" - ONE row, so LIMIT 1.
+
+    Run 1 got three of these wrong, returning every group ordered
+    descending, because every ranking template asked for an explicit count
+    ("which 3", "which 5") and none asked for the single top row. The model
+    learned the shape it was shown.
+    """
+    metric_label, money = METRICS[metric]
+    expression = _round(f"{aggregate}({metric})", money)
+    alias = f"{aggregate.lower()}_{metric}"
+    direction = "ASC" if aggregate == "MIN" else "DESC"
+    sql = (f"SELECT {dimension}, {expression} AS {alias} FROM admissions "
+           f"GROUP BY {dimension} ORDER BY {alias} {direction} LIMIT 1")
+    superlative = {"AVG": "highest average", "SUM": "highest total",
+                   "MAX": "highest", "MIN": "lowest"}[aggregate]
+    return [
+        (f"Which {dim_label} has the {superlative} {metric_label}?", sql),
+        (f"What is the {dim_label} with the {superlative} {metric_label}?", sql),
+    ]
+
+
+def most_common(dimension: str, dim_label: str) -> list[tuple[str, str]]:
+    """The "most common X" shape, which is also a LIMIT 1."""
+    sql = (f"SELECT {dimension}, COUNT(*) AS n FROM admissions "
+           f"GROUP BY {dimension} ORDER BY n DESC LIMIT 1")
+    return [
+        (f"Which {dim_label} is most common among admissions?", sql),
+        (f"What is the most frequent {dim_label}?", sql),
+    ]
+
+
+def numeric_filter(metric: str, aggregate: str, column: str, threshold: int,
+                   wording: str) -> list[tuple[str, str]]:
+    """
+    A filter that is a COMPARISON, not an equality.
+
+    Run 1 turned "patients older than 60" into age_group = '60+', a category
+    that does not exist, because every filter it had ever seen was
+    column = 'literal'. It reached for the only pattern it knew.
+    """
+    metric_label, money = METRICS[metric]
+    expression = _round(f"{aggregate}({metric})", money)
+    alias = f"{aggregate.lower()}_{metric}"
+    sql = (f"SELECT {expression} AS {alias} FROM admissions "
+           f"WHERE {column} > {threshold}")
+    word = AGGREGATES[aggregate]
+    return [
+        (f"What is the {word} {metric_label} for {wording}?", sql),
+        (f"For {wording}, what is the {word} {metric_label}?", sql),
+    ]
+
+
+def numeric_count(column: str, threshold: int, wording: str) -> list[tuple[str, str]]:
+    sql = f"SELECT COUNT(*) AS n FROM admissions WHERE {column} > {threshold}"
+    return [
+        (f"How many admissions were for {wording}?", sql),
+        (f"Count the admissions with {wording}.", sql),
+    ]
+
+
+def numeric_group(dimension: str, dim_label: str, column: str, threshold: int,
+                  wording: str) -> list[tuple[str, str]]:
+    sql = (f"SELECT {dimension}, COUNT(*) AS n FROM admissions "
+           f"WHERE {column} > {threshold} GROUP BY {dimension} ORDER BY n DESC")
+    return [
+        (f"Among {wording}, how many admissions per {dim_label}?", sql),
     ]
 
 
@@ -191,48 +270,87 @@ def distinct_values(conn, column: str, limit: int = 12) -> list[str]:
     return [str(r[0]) for r in rows]
 
 
-def generate(conn, rng: random.Random) -> list[tuple[str, str]]:
-    """Every (question, sql) candidate the templates can produce."""
-    pairs: list[tuple[str, str]] = []
+def generate(conn, rng: random.Random) -> list[tuple[str, str, str]]:
+    """
+    Every (question, sql, group) candidate the templates can produce.
+
+    The group is "template:column". It is what the validation split holds
+    out: run 1 split at random, so validation was a sample of the same
+    template-and-column combinations as training, scored 1.000 token
+    accuracy, and failed completely to predict a 10-point drop on the real
+    held-out set. Holding out whole combinations asks the question that
+    matters - can it apply a shape it knows to a column it has not seen in
+    that shape - while every shape still appears somewhere in training.
+    """
+    pairs: list[tuple[str, str, str]] = []
+
+    def add(template: str, column: str, produced) -> None:
+        for question, sql in produced:
+            pairs.append((question, sql, f"{template}:{column}"))
+
     categorical = [c for c in DIMENSIONS if c != "admission_year"]
     values = {c: distinct_values(conn, c, VALUE_LIMITS.get(c, DEFAULT_VALUE_LIMIT))
               for c in categorical}
     years = [int(y) for y in distinct_values(conn, "admission_year", 10)]
 
     for dimension, label in DIMENSIONS.items():
-        pairs += counts_by(dimension, label)
+        add("counts_by", dimension, counts_by(dimension, label))
+        add("most_common", dimension, most_common(dimension, label))
         for metric in METRICS:
             for aggregate in ("AVG", "SUM", "MAX"):
-                pairs += metric_by(dimension, label, metric, aggregate)
+                add("metric_by", dimension, metric_by(dimension, label, metric, aggregate))
+            # The shape run 1 never saw: one row, not all of them.
+            for aggregate in ("AVG", "SUM", "MAX", "MIN"):
+                add("single_top", dimension,
+                    single_top(dimension, label, metric, aggregate))
             for n in (3, 5):
-                pairs += top_n(dimension, label, metric, "AVG", n)
+                add("top_n", dimension, top_n(dimension, label, metric, "AVG", n))
         for threshold in (100, 1000, 5000):
-            pairs += having_filter(dimension, label, threshold)
+            add("having", dimension, having_filter(dimension, label, threshold))
 
     for column in categorical:
         for value in values[column]:
             if "'" in value:          # keep the generator out of quoting trouble
                 continue
-            pairs += counts_filtered(column, value)
-            pairs += share_of(column, value)
-            pairs += distinct_patients(column, value)
+            add("counts_filtered", column, counts_filtered(column, value))
+            add("share_of", column, share_of(column, value))
+            add("distinct_patients", column, distinct_patients(column, value))
             for metric in METRICS:
                 for aggregate in ("AVG", "MAX", "MIN"):
-                    pairs += metric_filtered(column, value, metric, aggregate)
+                    add("metric_filtered", column,
+                        metric_filtered(column, value, metric, aggregate))
+
+    # Comparison filters. Every filter in run 1's data was an equality, so
+    # the model had no pattern for "older than 60" but a strong one for
+    # "age_group = something".
+    for column, thresholds, phrasing in NUMERIC_FILTERS:
+        for threshold in thresholds:
+            wording = phrasing.format(n=threshold)
+            add("numeric_count", column, numeric_count(column, threshold, wording))
+            for metric in METRICS:
+                if metric == column:
+                    continue          # "average age of patients older than 60" is fine,
+                for aggregate in ("AVG", "MAX"):
+                    add("numeric_filter", column,
+                        numeric_filter(metric, aggregate, column, threshold, wording))
+            for dimension, label in list(DIMENSIONS.items())[:5]:
+                add("numeric_group", column,
+                    numeric_group(dimension, label, column, threshold, wording))
 
     for year in years:
         for dimension, label in DIMENSIONS.items():
             if dimension == "admission_year":
                 continue
-            pairs += year_window(dimension, label, year)
+            add("year_window", dimension, year_window(dimension, label, year))
 
     conditions = values.get("medical_condition", [])
     types = values.get("admission_type", [])
     for condition in conditions:
         for admission_type in types:
             for metric in ("billing_amount", "length_of_stay_days"):
-                pairs += two_filters("medical_condition", condition,
-                                     "admission_type", admission_type, metric)
+                add("two_filters", "medical_condition",
+                    two_filters("medical_condition", condition,
+                                "admission_type", admission_type, metric))
 
     rng.shuffle(pairs)
     return pairs
@@ -300,7 +418,7 @@ def build(target: int, seed: int, dataset_path=GOLDEN_SET) -> dict:
              "overlap_question": 0, "overlap_near_duplicate": 0,
              "overlap_sql_core": 0}
 
-    for question, sql in generate(conn, rng):
+    for question, sql, group in generate(conn, rng):
         stats["candidates"] += 1
         if len(kept) >= target:
             break
@@ -353,7 +471,8 @@ def build(target: int, seed: int, dataset_path=GOLDEN_SET) -> dict:
 
         seen_questions.add(question_key)
         per_sql[key] = per_sql.get(key, 0) + 1
-        kept.append({"question": question, "sql": sql, "rows": executed[key]})
+        kept.append({"question": question, "sql": sql, "group": group,
+                     "rows": executed[key]})
 
     conn.close()
     return {"pairs": kept, "stats": stats,
@@ -372,13 +491,34 @@ def main() -> int:
     result = build(args.target, args.seed)
     pairs, stats = result["pairs"], result["stats"]
 
-    split = int(len(pairs) * (1 - args.val_fraction))
+    # Hold out whole template:column groups, not random rows. A random
+    # split put the same combinations on both sides, which is why run 1's
+    # validation reported token accuracy 1.000 while the real held-out set
+    # dropped ten points.
+    groups = sorted({p["group"] for p in pairs})
+    rng = random.Random(args.seed + 1)
+    rng.shuffle(groups)
+    val_groups: set[str] = set()
+    val_count = 0
+    for group in groups:
+        if val_count >= len(pairs) * args.val_fraction:
+            break
+        members = sum(1 for p in pairs if p["group"] == group)
+        val_groups.add(group)
+        val_count += members
+
+    train_pairs = [p for p in pairs if p["group"] not in val_groups]
+    val_pairs = [p for p in pairs if p["group"] in val_groups]
+
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    for name, subset in (("train", pairs[:split]), ("val", pairs[split:])):
+    for name, subset in (("train", train_pairs), ("val", val_pairs)):
         path = out / f"{name}.jsonl"
         path.write_text("".join(
-            json.dumps({"question": p["question"], "sql": p["sql"]}) + "\n"
+            # The group travels with the pair so the split can be audited
+            # from the data files rather than only by regenerating them.
+            json.dumps({"question": p["question"], "sql": p["sql"],
+                        "group": p["group"]}) + "\n"
             for p in subset
         ))
         print(f"{path}: {len(subset)} pairs")
@@ -386,6 +526,15 @@ def main() -> int:
     print("\nGeneration:")
     for key, value in stats.items():
         print(f"  {key:<18} {value}")
+    templates = {g.split(":")[0] for g in groups}
+    val_templates = {g.split(":")[0] for g in val_groups}
+    print(f"\nValidation split: {len(val_groups)} of {len(groups)} "
+          f"template:column groups")
+    print(f"  templates in the corpus          {len(templates)}")
+    train_templates = {g.split(":")[0] for g in groups if g not in val_groups}
+    print(f"  templates absent from training   "
+          f"{len(val_templates - train_templates)}")
+
     print("\nHeld out (never trained on):")
     print(f"  golden questions   {result['held_out']['questions']}")
     print(f"  golden queries     {result['held_out']['queries']}")
