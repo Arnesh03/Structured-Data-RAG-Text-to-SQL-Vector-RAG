@@ -268,6 +268,36 @@ competition got real; recall holds because the target is still easy to pick out.
 Retrieval will not be genuinely hard until the golden set contains questions
 whose answers live in the CMS and HIPAA text.
 
+**Most of the SQL "failures" are the comparator, not the SQL.** 0.536 looks
+like a capability ceiling. `make eval-diagnose` re-executes every gold query
+and sorts the failures by cause, and the breakdown is not what the single
+number suggests:
+
+| cause | n |
+| --- | --- |
+| rounding only — agrees at 2 dp | 9 |
+| row order only | 1 |
+| unit scaling — fraction vs percent | 1 |
+| extra columns in the prediction | 1 |
+| **genuine semantic difference** | **1** |
+
+Nine of thirteen failures are a model that writes `ROUND(avg, 2)` against a
+comparator that compares at four decimals. One is a different `ORDER BY` key
+over the same rows. One is `0.3354` against `33.54`, from a question that asks
+for a "share" and never says in what units. One returns the gold columns plus
+extras. Exactly one is a real disagreement — `COUNT(*)` against
+`COUNT(DISTINCT patient_id)` for "which hospitals treated the most cancer
+patients" — and there the model is arguably right.
+
+So 27 of 28 queries are defensible, and the metric says 15. That gap is
+measurement, and it is worth stating plainly because the obvious response to
+0.536 — fine-tune the model — would have trained it to reproduce the gold
+queries' formatting habits instead of fixing anything.
+
+The second number in that output is deliberately *not* presented as the
+system's score. It is what the comparator would report if it stopped counting
+formatting as error, and the distance between the two is the thing to act on.
+
 **The noise floor is about 5 points.** SQL execution accuracy moved 0.481 to
 0.536 across these two runs, and nothing in that path changed — same database,
 same 28 questions, same prompts, temperature 0. That swing is run-to-run
