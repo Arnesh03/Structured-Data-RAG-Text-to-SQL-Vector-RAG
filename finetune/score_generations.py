@@ -6,17 +6,16 @@ reimplemented - so the number is comparable to every run already in the
 store. A second scorer written alongside a model it is meant to judge is
 worth nothing.
 
-Two rules are reported because the shipped one counts formatting as error:
+Two rules are reported, and which is which has now flipped:
 
-  strict   exactly what evalkit/evaluators/sql.py does today: result sets
-           compared at 4 decimal places.
-  2dp      the same comparison at 2 decimals, which is the precision the
-           prompt tells the model to round money to. Nine of the thirteen
-           hosted-model failures in baseline-5d8d95aa are this difference
-           and nothing else.
+  shipped  what evalkit/evaluators/sql.py does today: compared at 2 decimal
+           places, the precision the prompt tells the model to round to.
+  legacy   the same comparison at 4 decimals, which is what the harness did
+           until the 9-of-13 rounding finding moved it.
 
-Neither is presented as "the" score. The pair is the finding: the distance
-between them is how much of the metric is measurement rather than capability.
+Keeping the old rule alongside is not nostalgia. Every number recorded
+before the change was measured under it, including the committed baseline
+and the 5.4-point noise floor, so the pair is what makes those comparable.
 
 Usage:  python -m finetune.score_generations --generations runs/tuned.jsonl
 """
@@ -79,8 +78,8 @@ def score(generations: Path, dataset_path=GOLDEN_SET) -> dict:
 
         hit_strict = normalize_rows(predicted_rows, ordered) == \
             normalize_rows(gold_rows, ordered)
-        hit_tolerant = rows_at_precision(predicted_rows, ordered, 2) == \
-            rows_at_precision(gold_rows, ordered, 2)
+        hit_tolerant = rows_at_precision(predicted_rows, ordered, 4) == \
+            rows_at_precision(gold_rows, ordered, 4)
         strict += int(hit_strict)
         tolerant += int(hit_tolerant)
 
@@ -126,14 +125,14 @@ def main() -> int:
     label = args.label or path.stem
 
     print(f"{label}: {total} held-out questions")
-    print(f"  execution accuracy, strict (4 dp) : "
+    print(f"  execution accuracy, shipped (2 dp): "
           f"{result['strict']}/{total} = {result['strict'] / total:.3f}")
-    print(f"  execution accuracy, 2 dp          : "
+    print(f"  execution accuracy, legacy (4 dp) : "
           f"{result['tolerant']}/{total} = {result['tolerant'] / total:.3f}")
     print(f"  invalid SQL                       : "
           f"{result['invalid']}/{total} = {result['invalid'] / total:.3f}")
     if result["buckets"]:
-        print("  strict failures by cause:")
+        print("  failures by cause, under the shipped rule:")
         for cause, count in sorted(result["buckets"].items(), key=lambda kv: -kv[1]):
             print(f"    {count:>3}  {cause}")
     latency = result["latency"]

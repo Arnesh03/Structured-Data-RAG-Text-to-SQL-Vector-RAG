@@ -5,12 +5,19 @@ Two numbers in here are empirical rather than chosen, and both come from
 running the same unchanged pipeline twice (runs baseline-415fc924 and
 baseline-5d8d95aa):
 
-  SQL execution accuracy moved 0.481 -> 0.536 across those runs with nothing
+  SQL execution accuracy moved 0.852 -> 0.893 across those runs with nothing
   in that path changed - same database, same questions, temperature 0. That
-  5.4-point swing is the model's own run-to-run variance.
+  4.1-point swing is the model's own run-to-run variance.
 
-So a threshold below ~5 points does not detect regressions, it detects noise.
+So a threshold below ~4 points does not detect regressions, it detects noise.
 NOISE_FLOOR records the measurement and DEFAULT_THRESHOLD sits above it.
+
+It used to say 5.4 points, measured on the same two runs when the comparator
+compared floats at 4 decimal places. A quarter of what was called model
+variance was the comparator counting ROUND(x, 2) as an error, and it
+disappeared when the precision was fixed rather than when the model changed.
+Re-scoring the stored traces was enough to find that - no second pipeline
+run, because scoring is a separate stage from running.
 
 The gate also runs the FULL golden set rather than a sample. Comparing a
 20-question stratified sample against a baseline computed over 66 questions
@@ -38,10 +45,10 @@ from evalkit.report import BASELINE_JSON, LOWER_IS_BETTER
 from evalkit.store import DEFAULT_DB, TraceStore
 
 # Measured, not guessed. See the module docstring.
-NOISE_FLOOR = 0.054
+NOISE_FLOOR = 0.041
 
 # Comfortably above the noise floor, so a failure means something.
-DEFAULT_THRESHOLD = 0.08
+DEFAULT_THRESHOLD = 0.06
 
 # Metrics where a regression is a safety problem rather than a quality
 # tradeoff, held to a tighter bar. Not zero: `hallucinated` is measured over 12

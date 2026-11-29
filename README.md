@@ -268,10 +268,11 @@ competition got real; recall holds because the target is still easy to pick out.
 Retrieval will not be genuinely hard until the golden set contains questions
 whose answers live in the CMS and HIPAA text.
 
-**Most of the SQL "failures" are the comparator, not the SQL.** 0.536 looks
-like a capability ceiling. `make eval-diagnose` re-executes every gold query
-and sorts the failures by cause, and the breakdown is not what the single
-number suggests:
+**Most of the SQL "failures" were the comparator, not the SQL — and fixing it
+moved the metric 36 points.** This section is kept as the record of a bug the
+harness found in itself. 0.536 looked like a capability ceiling.
+`make eval-diagnose` re-executes every gold query and sorts the failures by
+cause, and the breakdown was not what the single number suggested:
 
 | cause | n |
 | --- | --- |
@@ -298,17 +299,50 @@ The second number in that output is deliberately *not* presented as the
 system's score. It is what the comparator would report if it stopped counting
 formatting as error, and the distance between the two is the thing to act on.
 
-**The noise floor is about 5 points.** SQL execution accuracy moved 0.481 to
-0.536 across these two runs, and nothing in that path changed — same database,
+**What was changed, and who owned each problem.** The comparator owned number
+formatting, so `FLOAT_PRECISION` went from 4 to 2 — the precision the prompt
+instructs the model to round to. The golden set owned the underspecified
+questions: `q_sql_005` asked for a "share" without units and now asks for a
+percentage, matching the form the prompt mandates. The prompt owned the
+ordering advice, and now says to order a time series by its period rather
+than by the aggregate.
+
+One change was considered and rejected. `q_sql_007` asks about "patients",
+which the prompt defines as `COUNT(DISTINCT patient_id)`, while its gold used
+`COUNT(*)`. Switching the gold would have matched the prompt — and four
+hospitals tie on 7 distinct patients, so `LIMIT 5` would take three of them
+in whatever order SQLite happened to return. A label whose value depends on a
+tie-break is not a label, so the question was reworded to ask about
+admissions, which is exact. There is a test asserting no gold query cuts a
+top-N inside a tie.
+
+| re-scored under the fixed rules | 2 dp (shipped) | 4 dp (legacy) | invalid SQL |
+| --- | --- | --- | --- |
+| hosted Llama | **0.893** | 0.571 | 0.000 |
+| Qwen2.5-Coder-1.5B base | 0.821 | 0.786 | 0.107 |
+| Qwen2.5-Coder-1.5B + LoRA (run 2) | **0.929** | 0.750 | 0.000 |
+
+The ordering is now sane. Under the old rule the untuned 1.5B model scored
+above the hosted one; it no longer does. All of this came from re-scoring
+stored traces — no pipeline re-run, because running and scoring are separate
+stages.
+
+**The noise floor is about 4 points.** SQL execution accuracy moved 0.852 to
+0.893 across these two runs, and nothing in that path changed — same database,
 same 28 questions, same prompts, temperature 0. That swing is run-to-run
 variance in the model, and it is the single most useful number here: any
-ablation difference smaller than ~5 points on this dataset is not a result.
+ablation difference smaller than ~4 points on this dataset is not a result.
+
+It read 5.4 points until the comparator was fixed. A quarter of what was
+being called model variance was the comparator counting `ROUND(x, 2)` as an
+error, which is worth knowing about any noise floor: part of it may be the
+instrument.
 
 | metric | 37 chunks | 3,212 chunks |
 | --- | --- | --- |
 | routing accuracy | 0.981 | 1.000 |
 | keyword heuristic alone | 0.963 | 0.963 |
-| SQL execution accuracy | 0.481 | 0.536 |
+| SQL execution accuracy | 0.852 | 0.893 |
 | invalid SQL | 0.000 | 0.000 |
 | precision@4 | 0.712 | **0.365** |
 | recall@4 | 1.000 | 1.000 |
@@ -440,10 +474,14 @@ evaluators on every pull request and compares it against
 `make eval-save-baseline`.
 
 The thresholds are measured rather than chosen. Running the same unchanged
-pipeline twice moved SQL execution accuracy 0.481 to 0.536, so the model's own
-run-to-run variance is about 5 points; the gate fails at 8, and at 5 for
+pipeline twice moved SQL execution accuracy 0.852 to 0.893, so the model's own
+run-to-run variance is about 4 points; the gate fails at 6, and at 5 for
 `hallucinated` and `sql_invalid`. A tighter bar would detect noise rather than
 regressions, and a gate that cries wolf gets ignored.
+
+Those read 5.4 and 8 until the comparator's float precision was fixed. The
+gate got *stricter* as a result, because a quarter of the apparent variance
+was the instrument rather than the model.
 
 It runs the full set rather than a sample for the same reason: 20 questions
 compared against a baseline over 66 differ by sampling alone.

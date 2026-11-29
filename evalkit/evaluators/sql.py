@@ -11,15 +11,29 @@ The comparison rule, stated so it can be argued with:
   - result sets are compared as MULTISETS of rows, so duplicates count
   - row order is ignored UNLESS the gold query contains ORDER BY
   - column order is ignored: each row's cells are sorted before comparison
-  - floats are rounded to 4 decimal places
+  - floats are rounded to 2 decimal places
   - None and empty string are distinct
 
 Write this down in the README. It is exactly the detail an interviewer uses to
 find out whether you built the harness or cloned it.
+
+On that precision, because it was 4 and 4 was wrong. The prompt instructs the
+model to "round monetary aggregates to 2 decimal places", and it obeys: 9 of
+13 SQL failures in run baseline-5d8d95aa were ROUND(x, 2) against a
+comparator comparing at 4. The harness was marking the model wrong for
+following its own instructions, and the effect was not small - it ranked an
+untuned 1.5B model above a hosted 70B.
+
+Two decimal places is the precision the system asks for, so it is the
+precision the comparison uses. The cost is real and worth stating: two
+aggregates that genuinely differ by less than 0.005 now compare equal. Over
+55,000 rows that is a distinction no answer in this system depends on, and a
+metric that cannot tell formatting from error is worse than one that cannot
+tell 25630.16 from 25630.1612.
 """
 from __future__ import annotations
 
-FLOAT_PRECISION = 4
+FLOAT_PRECISION = 2
 
 
 def normalize_cell(value) -> str:

@@ -203,8 +203,70 @@ required before any speedup figure is quoted.
 ### Next, in order of value
 
 1. Settle the prompt-versus-gold conflict. All 8 remaining failures are
-   there, and no amount of training will move them.
+   there, and no amount of training will move them. — **done, below**
 2. Isolate the hosted SQL-generation call so the latency comparison means
-   something.
+   something. — open
 3. Serve the adapter (vLLM on this box) and measure throughput under
-   concurrency, which is where a local small model actually pays off.
+   concurrency, which is where a local small model actually pays off. — open
+
+---
+
+## The conflict, settled — 2026-11-30
+
+Not a training run. Three owners, three fixes, and one change rejected.
+
+| problem | owner | fix |
+| --- | --- | --- |
+| 5 rounding failures | comparator | `FLOAT_PRECISION` 4 → 2, the precision the prompt mandates |
+| 1 unit scaling | golden set | `q_sql_005` asked for a "share" with no units; now asks for a percentage |
+| 2 row order | prompt | order a time series by its period, not by the aggregate |
+
+**Rejected:** `q_sql_007` asks about "patients", which the prompt defines as
+`COUNT(DISTINCT patient_id)`, while its gold used `COUNT(*)`. Matching the
+prompt looked obviously right until the data was checked: four hospitals tie
+on 7 distinct patients and `LIMIT 5` takes three of them in whatever order
+SQLite returns. A label that depends on a tie-break is not a label. The
+question now asks about admissions, where the top five are 10, 10, 9, 9, 8 —
+exactly five, deterministic. A test asserts no gold query cuts a top-N
+inside a tie.
+
+### Every run, re-scored
+
+No pipeline was re-run. Scoring is a separate stage, so the stored traces
+were simply re-scored — zero LLM calls.
+
+| | 2 dp (shipped) | 4 dp (legacy) | invalid SQL |
+| --- | --- | --- | --- |
+| hosted Llama | 0.536 → **0.893** | 0.571 | 0.000 |
+| Qwen2.5-Coder-1.5B base | 0.750 → 0.821 | 0.786 | 0.107 |
+| run 1 | 0.643 → 0.786 | 0.679 | 0.000 |
+| **run 2** | 0.714 → **0.929** | 0.750 | 0.000 |
+
+**The hosted model gained 36 points from a measurement fix.** Run 2 is the
+best model on the fixed rule at 0.929, and its only two remaining failures
+are the row-order cases — which the prompt fix addresses but which need a
+regeneration to show, since the stored SQL was produced under the old prompt.
+
+**The model ordering is now sane.** Under the old rule the untuned 1.5B
+(0.750) outranked the hosted model (0.536). It no longer does: 0.821 against
+0.893.
+
+### The noise floor was partly the instrument
+
+Re-scoring both identical-pipeline runs at 2 dp:
+
+| | 4 dp | 2 dp |
+| --- | --- | --- |
+| `baseline-415fc924` | 0.481 | 0.852 |
+| `baseline-5d8d95aa` | 0.536 | 0.893 |
+| drift | **0.054** | **0.041** |
+
+A quarter of what had been recorded as model run-to-run variance was the
+comparator counting `ROUND(x, 2)` as an error. So the gate got *stricter*:
+`NOISE_FLOOR` 0.054 → 0.041 and `DEFAULT_THRESHOLD` 0.08 → 0.06. Worth
+remembering about any noise floor — some of it may be the instrument.
+
+`reports/baseline.json` was regenerated from the re-scored run. Exactly one
+metric moved (`sql_execution_accuracy` 0.536 → 0.893); every other value is
+byte-identical, including the judged ones, which is the evidence that the
+change was surgical rather than sweeping.
