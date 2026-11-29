@@ -6,6 +6,7 @@ harness grades the pipeline; these grade the harness, and a metric nobody
 tested is a number nobody should trust.
 """
 import json
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -68,6 +69,49 @@ def test_index_hash_changes_with_the_corpus(monkeypatch):
 
     # The corpus is not a tunable setting, so results stay comparable across it.
     assert config.config_hash == before_config
+
+
+def test_strict_corpus_fetch_fails_on_a_missing_document(monkeypatch, tmp_path):
+    """
+    Unattended, a skipped download must be an error at the fetch step.
+
+    corpus.fetch() reports and skips a dead link, which is right at a
+    terminal where someone reads the output. In CI it left the gate indexing
+    the generated chunks, and the failure surfaced three steps later as an
+    unexplained corpus mismatch.
+    """
+    import corpus
+
+    monkeypatch.setattr(corpus, "POLICIES_DIR", tmp_path)
+    monkeypatch.setattr(corpus, "fetch", lambda force=False: [])
+    monkeypatch.setattr(sys, "argv", ["corpus.py", "--strict"])
+
+    assert corpus.main() == 1
+
+
+def test_a_complete_corpus_fetch_succeeds_under_strict(monkeypatch, tmp_path):
+    import corpus
+
+    for name in corpus.REAL_DOCUMENTS:
+        (tmp_path / name).write_bytes(b"%PDF-1.4")
+
+    monkeypatch.setattr(corpus, "POLICIES_DIR", tmp_path)
+    monkeypatch.setattr(corpus, "fetch", lambda force=False: [])
+    monkeypatch.setattr(sys, "argv", ["corpus.py", "--strict"])
+
+    assert corpus.main() == 0
+
+
+def test_a_missing_document_is_only_a_warning_without_strict(monkeypatch, tmp_path):
+    # The interactive path stays forgiving: one dead link must not stop the
+    # rest of the corpus from arriving.
+    import corpus
+
+    monkeypatch.setattr(corpus, "POLICIES_DIR", tmp_path)
+    monkeypatch.setattr(corpus, "fetch", lambda force=False: [])
+    monkeypatch.setattr(sys, "argv", ["corpus.py"])
+
+    assert corpus.main() == 0
 
 
 def test_index_hash_only_tracks_index_settings():

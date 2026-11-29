@@ -432,3 +432,13 @@ watching for regressions would have called the wrong corpus an improvement.
 Running `make eval` on the 37-chunk index and gating it against the real
 baseline is the demonstration: the threshold check passes, and the
 comparability check refuses.
+
+**A gate that cannot run fails.** It needs `GROQ_API_KEY` as a repository
+secret, because the pipeline needs an LLM to route, write SQL and answer,
+and there is no key-free version to fall back to. That step used to print a
+notice and exit 0, which produced a green tick for a check that had executed
+nothing — twice, before anyone noticed. Forks are excluded by the job's
+`if:`, so a missing key on the base repository is a misconfiguration and is
+reported as one. The corpus fetch is `--strict` in CI for the same reason: a
+dead government link fails at the fetch step, where the cause is, rather
+than three steps later as a corpus mismatch.
