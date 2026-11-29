@@ -434,3 +434,74 @@ no timeout, which once hung scoring for 20 hours.
 is unique, but 5,157 billing amounts are duplicated somewhere in the table.
 Recorded in the item's notes, because the next person to change the data
 needs to know.
+
+---
+
+## Refusals: the fabrication is gone, and it cost ~10 points — 2026-11-30
+
+Two mechanisms, because the three fabrications had three shapes:
+
+```
+NULL AS average_satisfaction_score                  a column from a literal
+SUM(CASE WHEN test_results='Normal'...)
+  AS recovery_rate                                  a real column proxying
+billing_amount AS patient_paid                      a concept the data lacks
+```
+
+The last two are valid SQL over real columns whose *alias* asserts a meaning
+the data cannot support, so nothing syntactic catches them. So: a
+`CANNOT_ANSWER` sentinel the model emits instead of a query, with the prompt
+naming the specific traps; plus `reject_fabricated_columns()`, a
+deterministic guard against `NULL AS <alias>`, because a prompt rule is a
+request rather than a guarantee.
+
+| hard set | before | after |
+| --- | --- | --- |
+| `hallucinated` | **1.000** | **0.000** |
+| `abstained` | 0.000 | 1.000 |
+| `route_correct` | 0.955 | 1.000 |
+| answerable questions wrongly refused | — | **0** |
+| `sql_execution_accuracy` | 0.857 | 0.727 / 0.773 |
+
+```
+Q: Which doctor has the best patient recovery rate?
+before: Doctor Melissa Brown ... **100.00 %** recovery rate across **7** admissions.
+after:  I cannot answer that from the admissions data: recovery outcome column.
+```
+
+### The accuracy cost is real, and here is how that was established
+
+The 0.857 → 0.727 reading could have been noise, and asserting either way
+without a noise floor is the exact failure this project exists to catch. The
+hard set had none — 0.041 was measured on 28 *easier* questions. So the hard
+set was run twice with nothing changed:
+
+| | `sql_execution_accuracy` |
+| --- | --- |
+| `baseline-d0987774` | 0.727 |
+| `baseline-c85b4d3f` | 0.773 |
+| **drift, nothing changed** | **0.045** |
+
+Exactly one question flips between identical runs: `h_sql_016`, the `RANK()`
+window one. So the hard set's noise floor is about 4.5 points, close to the
+easy set's 4.1.
+
+Averaging the two post-change runs gives 0.750 against 0.857 before — a
+**10.7-point drop against a 4.5-point floor**, so roughly 2.4× noise. It is
+probably real. The honest caveat: the "before" figure is a single run, so its
+own variance is unknown; a clean attribution would need two pre-change runs
+as well.
+
+The mechanism is visible in the diffs. Three questions started adding or
+dropping output columns — `h_sql_004` gained a `COUNT(*)`, `h_sql_016` lost
+its `RANK()` — which is what tends to happen when ~80 words of new
+instruction compete for attention with the formatting rules. Nothing was
+wrongly refused; `sql_invalid` stayed at 0.000, which is where a wrong
+refusal would show.
+
+**The trade, stated rather than buried:** about 10 points of execution
+accuracy on hard queries, in exchange for a system that no longer invents a
+named doctor's clinical outcomes. For a healthcare pipeline that is an easy
+trade. The obvious next experiment is a terser refusal rule — the current one
+spells out three specific traps — to see whether the cost is the instruction
+or its length.
