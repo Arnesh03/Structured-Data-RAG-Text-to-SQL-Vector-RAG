@@ -407,6 +407,54 @@ def test_safety_metrics_are_held_to_a_tighter_bar():
     assert failures == [], "an ordinary metric at the same delta must not"
 
 
+# ── Refusing instead of fabricating ───────────────────────────────────
+
+def test_the_sentinel_is_read_before_the_sql_cleaner_eats_it():
+    """
+    clean_sql() drops everything before the first SELECT, so a refusal has to
+    be detected on the raw text. Check it in the order the pipeline does.
+    """
+    from sql_chain import refusal_reason
+
+    assert refusal_reason("CANNOT_ANSWER: no satisfaction column exists") == \
+        "no satisfaction column exists"
+    assert refusal_reason("SELECT COUNT(*) FROM admissions") is None
+    assert refusal_reason("") is None
+
+
+def test_a_column_invented_from_a_literal_is_refused():
+    """
+    The real trace: SELECT hospital, NULL AS average_satisfaction_score.
+    A column conjured from a NULL and given the name the question asked for.
+    """
+    from sql_chain import CannotAnswerError, prepare_sql
+
+    with pytest.raises(CannotAnswerError, match="average_satisfaction_score"):
+        prepare_sql("SELECT hospital, NULL AS average_satisfaction_score "
+                    "FROM admissions GROUP BY hospital")
+
+
+def test_an_ordinary_query_is_untouched_by_the_refusal_path():
+    # A guard that refuses real questions is worse than no guard.
+    from sql_chain import prepare_sql
+
+    assert "SELECT COUNT(*)" in prepare_sql("SELECT COUNT(*) FROM admissions")
+
+
+def test_the_refusal_wording_is_what_the_harness_detects():
+    """
+    The coupling that would break silently: sql_chain writes the refusal and
+    evalkit decides whether it counts as an abstention. If the wording drifts
+    out of _REFUSAL_PATTERNS, refusals start scoring as hallucinations and
+    the metric moves for no reason anybody can see.
+    """
+    from evalkit.evaluators.generation import looks_like_refusal
+
+    message = ("I cannot answer that from the admissions data: there is no "
+               "outcome column.")
+    assert looks_like_refusal(message)
+
+
 # ── The comparison rule itself ────────────────────────────────────────
 
 def test_floats_compare_at_the_precision_the_prompt_mandates():
