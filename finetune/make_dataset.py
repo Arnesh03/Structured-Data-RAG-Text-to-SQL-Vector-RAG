@@ -47,7 +47,15 @@ DIMENSIONS = {
     "admission_dow": "day of the week",
     "doctor": "doctor",
     "admission_year": "year",
+    "admission_month": "month",
 }
+
+# Grouping by one of these is a time series, and the prompt says to order a
+# series by its period rather than by the aggregate. Labels that ordered
+# periods by the aggregate are why the run 2 adapter kept writing
+# ORDER BY n DESC even after the prompt was changed: it had been taught the
+# opposite 3,490 times, and training beat the instruction.
+PERIOD_DIMENSIONS = {"admission_year", "admission_month"}
 
 # Numeric columns worth aggregating, with wording and whether they are money.
 METRICS = {
@@ -80,9 +88,14 @@ def _round(expression: str, money: bool) -> str:
     return f"ROUND({expression}, 2)" if money else expression
 
 
+def _series_order(dimension: str, alias: str) -> str:
+    """Order a time series by its period; anything else by the aggregate."""
+    return dimension if dimension in PERIOD_DIMENSIONS else f"{alias} DESC"
+
+
 def counts_by(dimension: str, label: str) -> list[tuple[str, str]]:
     sql = (f"SELECT {dimension}, COUNT(*) AS n FROM admissions "
-           f"GROUP BY {dimension} ORDER BY n DESC")
+           f"GROUP BY {dimension} ORDER BY {_series_order(dimension, 'n')}")
     return [
         (f"How many admissions were there for each {label}?", sql),
         (f"Break down admissions by {label}.", sql),
@@ -96,7 +109,7 @@ def metric_by(dimension: str, dim_label: str, metric: str,
     expression = _round(f"{aggregate}({metric})", money)
     alias = f"{aggregate.lower()}_{metric}"
     sql = (f"SELECT {dimension}, {expression} AS {alias} FROM admissions "
-           f"GROUP BY {dimension} ORDER BY {alias} DESC")
+           f"GROUP BY {dimension} ORDER BY {_series_order(dimension, alias)}")
     word = AGGREGATES[aggregate]
     return [
         (f"What is the {word} {metric_label} by {dim_label}?", sql),
@@ -204,6 +217,21 @@ def numeric_group(dimension: str, dim_label: str, column: str, threshold: int,
     ]
 
 
+def monthly_series(metric: str, aggregate: str, year: int) -> list[tuple[str, str]]:
+    """The shape q_sql_006 asks for, which no template produced before."""
+    metric_label, money = METRICS[metric]
+    expression = _round(f"{aggregate}({metric})", money)
+    alias = f"{aggregate.lower()}_{metric}"
+    sql = (f"SELECT admission_month, {expression} AS {alias} FROM admissions "
+           f"WHERE admission_year = {year} GROUP BY admission_month "
+           f"ORDER BY admission_month")
+    word = AGGREGATES[aggregate]
+    return [
+        (f"What is the {word} {metric_label} per month in {year}?", sql),
+        (f"Show {metric_label} by month for {year}.", sql),
+    ]
+
+
 def share_of(column: str, value: str) -> list[tuple[str, str]]:
     # The prompt prescribes this exact form for a share or percentage.
     sql = (f"SELECT ROUND(100.0 * COUNT(*) / "
@@ -255,7 +283,8 @@ def having_filter(dimension: str, dim_label: str,
 
 def year_window(dimension: str, dim_label: str, year: int) -> list[tuple[str, str]]:
     sql = (f"SELECT {dimension}, COUNT(*) AS n FROM admissions "
-           f"WHERE admission_year = {year} GROUP BY {dimension} ORDER BY n DESC")
+           f"WHERE admission_year = {year} GROUP BY {dimension} "
+           f"ORDER BY {_series_order(dimension, 'n')}")
     return [
         (f"In {year}, how many admissions were there per {dim_label}?", sql),
         (f"Break down {year} admissions by {dim_label}.", sql),
@@ -342,6 +371,10 @@ def generate(conn, rng: random.Random) -> list[tuple[str, str, str]]:
             if dimension == "admission_year":
                 continue
             add("year_window", dimension, year_window(dimension, label, year))
+        for metric in METRICS:
+            for aggregate in ("AVG", "SUM"):
+                add("monthly_series", "admission_month",
+                    monthly_series(metric, aggregate, year))
 
     conditions = values.get("medical_condition", [])
     types = values.get("admission_type", [])

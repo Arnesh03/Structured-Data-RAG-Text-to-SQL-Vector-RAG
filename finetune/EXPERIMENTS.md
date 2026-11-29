@@ -270,3 +270,40 @@ remembering about any noise floor — some of it may be the instrument.
 metric moved (`sql_execution_accuracy` 0.536 → 0.893); every other value is
 byte-identical, including the judged ones, which is the evidence that the
 change was surgical rather than sweeping.
+
+---
+
+## What fine-tuning cost: instruction-following — 2026-11-30
+
+The prompt fix above should have cleared the last two failures. Regenerating
+with the run 2 adapter under the new prompt changed **nothing**: still 0.929,
+still the same two row-order failures.
+
+The same prompt on the untuned base model, side by side:
+
+```
+base_v3   q_sql_006: ORDER BY cast(admission_month as text)   <- followed the new rule
+tuned_v3  q_sql_006: ORDER BY sum_billing_amount desc         <- ignored it
+base_v3   q_sql_022: ORDER BY year desc                       <- by the period
+tuned_v3  q_sql_022: ORDER BY n desc                          <- by the aggregate
+```
+
+**The untuned model reads the new instruction and obeys it. The fine-tuned
+one cannot, because it was taught the opposite 3,490 times.** That is the
+operational cost of fine-tuning, measured rather than asserted: behaviour
+that used to be a prompt edit is now a retrain. Worth knowing before putting
+a tuned model behind a prompt somebody will want to change.
+
+It also means the training labels are part of the system's contract. A prompt
+rule the generator contradicts is a rule the model will not follow.
+
+### Generator fixes for run 3
+
+- `_series_order()`: grouping by `admission_year` or `admission_month` orders
+  by that period; everything else by the aggregate. 134 pairs now order by a
+  period, while 103 still order by the aggregate — correctly, because those
+  are top-N questions where the ranking *is* the answer.
+- `admission_month` was not a dimension at all, so no template produced the
+  monthly series `q_sql_006` asks for. Added, with a `monthly_series` family.
+- 4,480 pairs, up from 3,959. Leakage re-verified: 0 query-meaning overlap,
+  highest question similarity 0.89.
