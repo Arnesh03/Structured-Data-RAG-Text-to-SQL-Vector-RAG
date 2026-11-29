@@ -307,3 +307,53 @@ rule the generator contradicts is a rule the model will not follow.
   monthly series `q_sql_006` asks for. Added, with a `monthly_series` family.
 - 4,480 pairs, up from 3,959. Leakage re-verified: 0 query-meaning overlap,
   highest question similarity 0.89.
+
+### Run 3 results — and why 28/28 is the end of this eval set
+
+**12m 52s**, train_loss 0.0061, 4,019 train / 461 val.
+
+| | 2 dp (shipped) | 4 dp (legacy) | invalid SQL | p50 | p95 |
+| --- | --- | --- | --- | --- | --- |
+| hosted Llama | 0.893 | 0.571 | 0.000 | — | — |
+| Qwen2.5-Coder-1.5B base | 0.821 | 0.786 | 0.107 | 0.42s | 0.96s |
+| run 1 | 0.786 | 0.679 | 0.000 | 0.29s | 0.42s |
+| run 2 | 0.929 | 0.750 | 0.000 | 0.28s | 0.65s |
+| **run 3** | **1.000** | 0.821 | **0.000** | 0.31s | 0.44s |
+
+Both ordering cases flipped, as predicted:
+
+```sql
+q_sql_006  ... GROUP BY admission_month ORDER BY admission_month
+q_sql_022  ... GROUP BY admission_year  ORDER BY admission_year
+```
+
+**28/28 is not 1.00.** The Clopper-Pearson 95% lower bound on 28 successes
+out of 28 is **0.899**, so the defensible claim is "above 0.90", not
+"perfect". Quoting 1.000 off 28 items would be the same kind of mistake as
+the 0.536 this project started by finding.
+
+**And the golden set is now exhausted as a discriminator.** It cannot rank
+anything above run 3, so every further change to the SQL arm is unmeasurable
+on it. That is the real result of this sequence: three runs took the eval set
+from useful to saturated.
+
+**What this number does and does not say.** The 28 items were held out
+properly — zero exact matches, zero query-meaning overlap, highest question
+similarity 0.89, checked independently of the generator each time. But the
+training distribution was *deliberately* shaped to cover the same question
+types, twice, in response to failures on this very set. That is legitimate
+engineering and it is also how a benchmark stops measuring generalisation:
+the items are unseen, the distribution is not. The honest reading is
+"in-distribution competence on hospital-admissions SQL", not "this model
+writes good SQL".
+
+### Next, in order of value
+
+1. A harder eval set, written without reference to the generator — different
+   question types (joins once the schema has more tables, nested
+   aggregates, questions with no answer), and ideally written by someone
+   other than whoever wrote the templates.
+2. Isolate the hosted SQL-generation call so the latency comparison means
+   something. Still open, still the weakest claim here.
+3. Serve the adapter under concurrency, which is where a local small model
+   actually pays off and where a single-request p50 says nothing.
