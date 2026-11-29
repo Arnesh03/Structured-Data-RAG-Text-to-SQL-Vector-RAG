@@ -38,6 +38,19 @@ web/tsconfig.tsbuildinfo
 # OS
 .DS_Store
 
+# Fine-tuning data. train.jsonl and val.jsonl ARE tracked: they are the
+# dataset, they are small, and a reviewer should be able to read the labels.
+# The _prompted variants are not - each example carries a full copy of the
+# 3.3 KB prompt, so they are 11 MB of derived text that `python -m
+# finetune.build_prompts` regenerates byte for byte.
+# The repo-wide `data/` rule above matches finetune/data/ as well, and git
+# does not look inside an ignored directory, so the directory has to be
+# un-ignored before any file in it can be.
+!finetune/data/
+finetune/data/*_prompted.jsonl
+finetune/data/prompt_*.txt
+finetune/runs/
+
 # Eval harness working files (the golden set and reports/baseline.json ARE tracked)
 reports/.cache/
 reports/.index-cache/
