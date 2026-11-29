@@ -1,0 +1,28 @@
+{"question_id": "q_sql_001", "question": "How many admissions are recorded for each medical condition?"}
+{"question_id": "q_sql_002", "question": "What is the average billing amount by insurance provider?"}
+{"question_id": "q_sql_003", "question": "Which medical condition has the longest average length of stay?"}
+{"question_id": "q_sql_004", "question": "How many emergency admissions were there in 2023?"}
+{"question_id": "q_sql_005", "question": "What share of admissions had abnormal test results?"}
+{"question_id": "q_sql_006", "question": "What is the total billing amount per month in 2023?"}
+{"question_id": "q_sql_007", "question": "Which five hospitals treated the most cancer patients?"}
+{"question_id": "q_sql_008", "question": "What is the average age of patients admitted for diabetes?"}
+{"question_id": "q_sql_009", "question": "How many distinct patients are in the database?"}
+{"question_id": "q_sql_010", "question": "What is the average billing per day for elective admissions?"}
+{"question_id": "q_sql_011", "question": "How many admissions are there in each age group?"}
+{"question_id": "q_sql_012", "question": "Which insurance provider accounts for the highest total billing?"}
+{"question_id": "q_sql_013", "question": "What is the longest length of stay recorded?"}
+{"question_id": "q_sql_014", "question": "How many admissions involved Lipitor?"}
+{"question_id": "q_sql_015", "question": "What is the gender breakdown of cancer admissions?"}
+{"question_id": "q_sql_016", "question": "What is the average length of stay for each admission type?"}
+{"question_id": "q_sql_017", "question": "How many admissions had inconclusive test results in 2024?"}
+{"question_id": "q_sql_018", "question": "Which doctor has the most admissions?"}
+{"question_id": "q_sql_019", "question": "How many admissions occurred on each day of the week?"}
+{"question_id": "q_sql_020", "question": "What is the average billing amount for patients older than 60?"}
+{"question_id": "q_sql_021", "question": "Which blood type is most common among admissions?"}
+{"question_id": "q_sql_022", "question": "How many admissions were there in each year?"}
+{"question_id": "q_sql_023", "question": "What is the total billing for hypertension admissions?"}
+{"question_id": "q_sql_024", "question": "Which medical condition has the highest average billing amount?"}
+{"question_id": "q_sql_025", "question": "How many urgent admissions lasted longer than 10 days?"}
+{"question_id": "q_sql_026", "question": "What percentage of admissions used Medicare?"}
+{"question_id": "q_sql_027", "question": "What is the average length of stay by insurance provider?"}
+{"question_id": "q_sql_028", "question": "How many asthma admissions had normal test results?"}
