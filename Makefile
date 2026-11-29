@@ -94,6 +94,11 @@ eval-judge-export: ## export 50 answers to label by hand, judge verdict hidden
 eval-kappa:     ## report judge-vs-human agreement from your labels
 	$(PY) -m evalkit.judge_validate
 
+eval-hard:      ## run the harder golden set (subqueries, windows, refusals)
+	$(PY) -m evalkit.runner --config configs/baseline.yaml \
+		--dataset evalkit/golden/hard_set.jsonl
+	$(PY) -m evalkit.score --dataset evalkit/golden/hard_set.jsonl --no-judge
+
 eval-diagnose:  ## explain WHY the SQL arm failed, by cause
 	$(PY) -m evalkit.diagnose
 

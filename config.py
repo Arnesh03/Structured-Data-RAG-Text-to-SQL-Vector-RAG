@@ -62,6 +62,13 @@ LLM_MAX_RETRIES = _int_env("LLM_MAX_RETRIES", 2)
 # on one request indefinitely rather than failing the question and moving on.
 LLM_TIMEOUT = _float_env("LLM_TIMEOUT", 60.0)
 
+# How long one SQL query may run before it is aborted. A generated query can
+# be valid, correct and quadratic: "admissions longer than the average for
+# their admission type" as a correlated subquery re-scans 55,000 rows per row
+# and takes minutes. Without a ceiling, one such query stalls a whole eval
+# run, which is the same failure as an LLM call with no timeout.
+SQL_TIMEOUT = _float_env("SQL_TIMEOUT", 15.0)
+
 # ── Embedding settings (local HuggingFace — free, no API key) ─────────
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
 
