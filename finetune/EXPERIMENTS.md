@@ -89,8 +89,63 @@ Isolating the hosted SQL call is needed before any speedup is claimed.
 
 1. Add single-row ranking templates (`LIMIT 1`) and numeric range filters
    (`age > 60`, `length_of_stay_days > 10`) to `make_dataset.py`. These are
-   4 of the 10 failures and cost nothing to generate.
+   4 of the 10 failures and cost nothing to generate. — **done, run 2**
 2. Split validation by template rather than at random, so the eval number
-   means something before the golden set is touched.
+   means something before the golden set is touched. — **done, run 2**
 3. Settle the prompt-versus-gold conflict. 6 of 10 remaining failures are
-   not a model problem and no amount of training will move them.
+   not a model problem and no amount of training will move them. — open
+
+---
+
+## Run 2 — same model, the two gaps closed, 2026-11-30
+
+```
+CUDA_VISIBLE_DEVICES=0 .venv/bin/python train_lora.py \
+    --data data --out runs/qwen1.5b-lora-v2
+```
+
+Identical hyperparameters to run 1 — same model, r=16, 3 epochs, lr 2e-4,
+batch 8 × accum 2. **Only the dataset changed**, so any difference in the
+result is attributable to the data rather than to tuning.
+
+### What changed in the data
+
+| | run 1 | run 2 |
+| --- | --- | --- |
+| train / val pairs | 3,048 / 339 | 3,490 / 469 |
+| pairs with `LIMIT 1` | 0 | **384** |
+| pairs with a `>` comparison | 0 | **188** |
+| template families | 10 | 15 |
+| validation split | random 10% of rows | 20 of 123 `template:column` groups |
+| golden-equivalent queries rejected | 52 | 74 |
+
+Three new families close the gaps run 1 exposed:
+
+- `single_top` and `most_common` produce the one-row ranking shape
+  (`ORDER BY ... DESC LIMIT 1`). Run 1 got three of these wrong because
+  every ranking template it saw asked for an explicit count.
+- `numeric_filter`, `numeric_count` and `numeric_group` produce comparison
+  filters over `age`, `length_of_stay_days` and `billing_amount`. Run 1
+  invented `age_group = '60+'` because every filter it had seen was an
+  equality against a literal.
+
+The validation split now holds out whole `template:column` groups, verified
+from the data files: 103 training groups, 20 validation groups, **0
+overlap**, and **no template appears only in validation** — every shape is
+learned, only particular combinations are unseen. That asks whether the
+model can apply a known shape to a column it has not seen in that shape.
+Run 1's random split put the same combinations on both sides, scored 1.000
+token accuracy, and failed to predict a ten-point drop.
+
+The rejected-query count rising from 52 to 74 is expected and reassuring:
+the new templates deliberately generate golden-shaped SQL — `q_sql_003`'s
+own query is among what they produce — and the filter catches it on query
+meaning after stripping `ROUND`, `ORDER BY`, `LIMIT` and aliases. The shape
+is taught through other columns; the 28 evaluation items stay untouched.
+Verified independently: 0 query-meaning overlap, highest question
+similarity 0.89.
+
+### Results
+
+_Training in progress. Results to follow under the same two comparator
+rules, against the same 28 held-out questions._
