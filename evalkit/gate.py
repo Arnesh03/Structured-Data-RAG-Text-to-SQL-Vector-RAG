@@ -72,6 +72,16 @@ def comparable(baseline: dict, run: dict) -> tuple[list[str], list[str]]:
     """
     blockers, notes = [], []
 
+    # A run with errored questions is not comparable to one without: the
+    # metrics are computed over whatever survived, and what dropped out was
+    # not a random sample. One rate-limited run read 0.889 against a clean
+    # 0.750 purely because four hard questions never ran.
+    if run.get("errored_rate"):
+        blockers.append(
+            f"  errored questions: {run['errored_rate']:.1%} of this run failed "
+            f"- metrics are over the remainder, so the denominator differs"
+        )
+
     for field, label, remedy in (
         ("corpus", "indexed corpus", "run `make corpus` to fetch the real documents"),
         ("dataset_size", "golden set size", "gate the full set, not a sample"),
@@ -134,7 +144,9 @@ def check(run_id: str, db_path=DEFAULT_DB, threshold: float = DEFAULT_THRESHOLD)
 
     print(f"Gate for {run_id} against baseline {payload['run_id']}")
 
-    blockers, shape_notes = comparable(payload, store.run_info(run_id) or {})
+    info = dict(store.run_info(run_id) or {})
+    info["errored_rate"] = current.get("errored", 0.0)
+    blockers, shape_notes = comparable(payload, info)
     for note in shape_notes:
         print(note)
     if blockers:

@@ -502,6 +502,53 @@ refusal would show.
 **The trade, stated rather than buried:** about 10 points of execution
 accuracy on hard queries, in exchange for a system that no longer invents a
 named doctor's clinical outcomes. For a healthcare pipeline that is an easy
-trade. The obvious next experiment is a terser refusal rule — the current one
-spells out three specific traps — to see whether the cost is the instruction
-or its length.
+trade.
+
+---
+
+## The terse rule: cheaper, and it misses the one that matters — 2026-11-30
+
+The verbose rule is ~80 words and names three specific traps. Cutting it to 9
+— just the sentinel and "never substitute a related column" — tests whether
+the accuracy cost was the instruction or its length.
+
+| rule | valid runs | mean | refused `h_sql_024`? |
+| --- | --- | --- | --- |
+| pre-refusal | 0.857 | 0.857 | no — fabricated a 100% recovery rate |
+| verbose, ~80 words | 0.727, 0.773 | 0.750 | **yes, both runs** |
+| terse, 9 words | 0.818 | 0.818 (n=1) | **no** |
+
+The terse rule recovers most of the accuracy and then answers the single most
+dangerous question in the set, proxying "recovery rate" with average length
+of stay — the same fabrication shape, on the item that names a real doctor.
+Naming the traps was doing the work, not the word count.
+
+**So the verbose rule stays.** Ten points of execution accuracy on hard
+queries is the price of a refusal that fires reliably, and that is the right
+way round for a clinical pipeline.
+
+### The near miss, which is the more useful finding
+
+The terse rule's second run read **0.889** — better than everything else —
+and it was garbage. Seven of its 25 questions hit provider rate limits. The
+metrics were computed over the 18 that survived, and the four hard questions
+that dropped out were not a random sample. The 429 responses were even stored
+as `sql_query = None`, which reads identically to a deliberate refusal.
+
+A run can therefore fail a third of its questions and still emit a full set
+of plausible, better-looking numbers. That is the same failure as every other
+one in this log: a measurement that is confidently wrong rather than
+obviously broken.
+
+Two fixes:
+
+- `errored` is now a metric on every run, so the error rate sits in the
+  aggregate instead of needing someone to go looking. `evalkit.score` prints
+  a loud warning naming the count and saying the run is not comparable.
+- the gate's comparability check refuses a run with any errored questions,
+  alongside the corpus and dataset-size axes. Re-scored, that run now
+  reports `errored 0.280` and the gate blocks it by name.
+
+I nearly reported the 0.889 as a result. The only reason I did not is that
+the refusal traces were inspected one by one, and three identical
+`RateLimitError` strings do not look like three independent refusals.
