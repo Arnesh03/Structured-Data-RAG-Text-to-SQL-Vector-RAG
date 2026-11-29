@@ -11,13 +11,14 @@ real table or chart from the same data the model summarized.
 """
 import re
 import sqlite3
+import time
 from functools import lru_cache
 
 from langchain_community.utilities import SQLDatabase
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 
-from config import DB_PATH, SQL_MAX_ROWS
+from config import DB_PATH, SQL_MAX_ROWS, SQL_TIMEOUT
 from llm import get_llm
 
 
@@ -34,6 +35,13 @@ answers it.
 
 Rules:
 - Output ONLY the SQL query. No markdown fences, no explanation, no trailing prose.
+- If answering would need information this schema does not contain, output
+  exactly `CANNOT_ANSWER: <what is missing>` and nothing else. Do NOT
+  substitute a related column, and do NOT select NULL as a placeholder.
+  Aliasing a column after something the data does not measure is the worst
+  available answer, because the result looks like evidence: this database has
+  no outcome, satisfaction or payer-split column, so a "recovery rate" or a
+  "patient paid" figure cannot be computed from it at all.
 - Use only the tables and columns in the schema below. Never invent columns.
 - The query must be read-only: SELECT (or WITH ... SELECT) only.
 - Unless the question asks for a specific larger number of rows, return at most
@@ -55,8 +63,9 @@ Rules:
 - For a percentage or share, compute it in the query with
   ROUND(100.0 * COUNT(*) / (SELECT COUNT(*) FROM admissions), 2).
 - Give aggregate columns readable aliases (e.g. AS total_billing).
-- Order results in the way that makes the answer easy to read, usually by the
-  aggregate descending.
+- When grouping by a time period (`admission_month`, `admission_year`), order
+  by that period so the series reads chronologically. Otherwise order by the
+  aggregate descending, which is what makes the answer easy to read.
 
 Schema:
 {schema}
@@ -115,6 +124,49 @@ def clean_sql(raw: str) -> str:
     return text.strip().rstrip(";").strip()
 
 
+# What the model says instead of a query when the schema cannot answer.
+REFUSAL_SENTINEL = "CANNOT_ANSWER"
+
+# `SELECT hospital, NULL AS average_satisfaction_score` - a column invented
+# out of a literal and given the name the question asked for. There is no
+# legitimate reason to select a bare NULL under an alias here, and it is the
+# one fabrication shape that can be caught without understanding the question.
+_FABRICATED_COLUMN = re.compile(r"\bNULL\s+AS\s+(\w+)", re.IGNORECASE)
+
+
+class CannotAnswerError(Exception):
+    """The schema cannot answer the question. Not an error in the SQL."""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+def refusal_reason(raw: str) -> str | None:
+    """
+    The reason, if the model declined. Checked BEFORE clean_sql, which strips
+    everything up to the first SELECT and would silently eat the sentinel.
+    """
+    if not raw:
+        return None
+    text = raw.strip().strip("`").strip()
+    if not text.upper().startswith(REFUSAL_SENTINEL):
+        return None
+    _, _, reason = text.partition(":")
+    return reason.strip() or "the schema does not contain what the question asks for"
+
+
+def reject_fabricated_columns(query: str) -> str:
+    """Refuse a query that invents a column rather than answering."""
+    match = _FABRICATED_COLUMN.search(query)
+    if match:
+        raise CannotAnswerError(
+            f"the query invents a column named '{match.group(1)}' out of a NULL "
+            f"literal, so there is no such measurement in this database"
+        )
+    return query
+
+
 def validate_sql(query: str) -> str:
     """Return the query if it is a single read-only statement, else raise."""
     if not query:
@@ -143,8 +195,17 @@ def enforce_limit(query: str, max_rows: int = SQL_MAX_ROWS) -> str:
 
 
 def prepare_sql(raw: str, max_rows: int = SQL_MAX_ROWS) -> str:
-    """Clean, validate, and row-limit a model-generated SQL string."""
-    return enforce_limit(validate_sql(clean_sql(raw)), max_rows)
+    """
+    Clean, validate, and row-limit a model-generated SQL string.
+
+    Raises CannotAnswerError when the model declined, or when the query
+    fabricates a column instead of declining.
+    """
+    reason = refusal_reason(raw)
+    if reason:
+        raise CannotAnswerError(reason)
+    return enforce_limit(
+        reject_fabricated_columns(validate_sql(clean_sql(raw))), max_rows)
 
 
 # ── Execution ─────────────────────────────────────────────────────────
@@ -163,10 +224,28 @@ def run_query(query: str) -> tuple[list[str], list[list]]:
     on the SQL text is a first line of defence rather than the only one.
     """
     conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
+
+    # A generated query can be valid, correct and quadratic. "Admissions
+    # longer than the average for their admission type", written as a
+    # correlated subquery, re-scans 55,000 rows per row and takes minutes.
+    # SQLite has no statement timeout, but the progress handler runs every N
+    # virtual-machine instructions and aborts the statement when it returns
+    # non-zero, which is the only ceiling available from Python. Without one,
+    # a single pathological query stalls an entire eval run - the same
+    # failure mode as an LLM call with no timeout.
+    deadline = time.monotonic() + SQL_TIMEOUT
+    conn.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, 10_000)
+
     try:
         cursor = conn.execute(query)
         columns = [d[0] for d in cursor.description] if cursor.description else []
         rows = [list(r) for r in cursor.fetchall()]
+    except sqlite3.OperationalError as exc:
+        if time.monotonic() > deadline:
+            raise TimeoutError(
+                f"query exceeded SQL_TIMEOUT of {SQL_TIMEOUT}s and was aborted"
+            ) from exc
+        raise
     finally:
         conn.close()
     return columns, rows
@@ -213,7 +292,25 @@ def query_sql(question: str) -> dict:
     Returns a dict with keys: 'answer', 'sql_query', 'columns', 'rows',
     'row_count', 'route'.
     """
-    sql_query = generate_sql(question)
+    try:
+        sql_query = generate_sql(question)
+    except CannotAnswerError as exc:
+        # A refusal is an answer, not a failure. The wording carries "I cannot
+        # answer" because that is what the harness's refusal detector looks
+        # for, so an abstention is scored as an abstention rather than as a
+        # wrong answer.
+        return {
+            "answer": (
+                f"I cannot answer that from the admissions data: {exc.reason}."
+            ),
+            "sql_query": None,
+            "columns": [],
+            "rows": [],
+            "row_count": 0,
+            "route": "sql",
+            "refused": True,
+        }
+
     columns, rows = run_query(sql_query)
 
     answer = get_answer_chain().invoke({
@@ -229,4 +326,5 @@ def query_sql(question: str) -> dict:
         "rows": rows,
         "row_count": len(rows),
         "route": "sql",
+        "refused": False,
     }

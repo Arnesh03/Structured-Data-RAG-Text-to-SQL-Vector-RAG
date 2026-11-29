@@ -15,7 +15,10 @@ faiss-cpu>=1.8.0
 pandas>=2.2.0
 SQLAlchemy>=2.0.0
 pypdf>=4.0.0
-fpdf2>=2.8.0
+# Pinned, unlike its neighbours: it renders the generated policy PDFs, whose
+# file sizes feed the corpus fingerprint the eval gate compares on. A
+# renderer that lays the same text out differently is a different corpus.
+fpdf2==2.8.8
 
 # ── API & UI ──────────────────────────────────────────────────────────
 fastapi>=0.115.0

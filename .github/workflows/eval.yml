@@ -1,0 +1,159 @@
+name: eval
+
+# Blocks a pull request that makes the pipeline measurably worse.
+#
+# The gate runs the FULL golden set with the deterministic evaluators only:
+# no judge calls, so faithfulness and correctness are graded locally where a
+# human can look at them, and a CI run costs one pipeline pass.
+#
+# It used to run a stratified 20-question sample, which was cheaper and
+# wrong: comparing 20 questions against a baseline computed over 66 differs
+# by sampling alone, before any code change.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  unit:
+    name: harness unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          # CPU-only torch, as the Dockerfile does. The default wheel drags in
+          # ~2 GB of CUDA libraries that a GitHub runner cannot use, which is
+          # the difference between a 1-minute install and a 10-minute one.
+          pip install --index-url https://download.pytorch.org/whl/cpu torch
+          pip install -r requirements-dev.txt
+      - name: Cache the embedding model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-${{ hashFiles('config.py') }}
+
+      # The suite is offline in the sense that it needs no API key, but it does
+      # need the built artifacts: most of it asserts against the real SQLite
+      # table and the real FAISS index. A fresh runner has neither.
+      - name: Build data artifacts
+        run: python cli.py --setup
+
+      - name: Run the offline suite
+        run: python -m pytest tests -q
+
+  gate:
+    name: regression gate
+    runs-on: ubuntu-latest
+    # Forks do not get repository secrets, so the pipeline cannot run there.
+    # The unit job above still protects the harness itself.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          # CPU-only torch, as the Dockerfile does. The default wheel drags in
+          # ~2 GB of CUDA libraries that a GitHub runner cannot use, which is
+          # the difference between a 1-minute install and a 10-minute one.
+          pip install --index-url https://download.pytorch.org/whl/cpu torch
+          pip install -r requirements.txt -r requirements-dev.txt
+      # The real documents are downloaded, not committed, so a fresh runner
+      # has none of them. Without this step the gate indexes 37 generated
+      # chunks and compares the result against a baseline measured over
+      # 3,212 real ones. Cached on the manifest so the government servers
+      # are hit once per corpus change, not once per pull request.
+      - name: Cache the real corpus
+        id: corpus-cache
+        uses: actions/cache@v4
+        with:
+          path: data/policies
+          key: corpus-${{ hashFiles('corpus.py') }}
+      - name: Fetch the real corpus
+        if: steps.corpus-cache.outputs.cache-hit != 'true'
+        # --strict: a skipped download is fine at a terminal and wrong here.
+        # Without it a dead link leaves the gate indexing generated chunks
+        # and the failure surfaces three steps later as a corpus mismatch.
+        run: python corpus.py --strict
+
+      - name: Cache the FAISS index and judge verdicts
+        uses: actions/cache@v4
+        with:
+          path: reports/.index-cache
+          key: index-${{ hashFiles('policies_content.py', 'corpus.py', 'configs/baseline.yaml') }}
+
+      - name: Cache the embedding model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-${{ hashFiles('config.py') }}
+      - name: Build data artifacts
+        run: python cli.py --setup
+      - name: Run the gate
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          # Diagnostics for the failure message below: WHETHER each bucket
+          # holds something, never what. A key added to the Variables tab
+          # instead of the Secrets tab is the easy mistake - they sit on the
+          # same settings page - and from inside the job the two look
+          # identical to a plain emptiness check.
+          SECRET_SET: ${{ secrets.GROQ_API_KEY != '' }}
+          VAR_SET: ${{ vars.GROQ_API_KEY != '' }}
+        run: |
+          # Fail, do not skip. This step exited 0 without running twice in a
+          # row and reported a green tick both times, which is the precise
+          # failure the gate exists to prevent: a check that certifies
+          # nothing. Forks are excluded by the job's `if:` above, so a
+          # missing key here means the repository is misconfigured.
+          if [ -z "$GROQ_API_KEY" ]; then
+            # As an ::error:: annotation, not just stdout. Annotations show
+            # on the pull request itself and in the checks API, where a
+            # reader does not have to open the log to see why this failed.
+            # Only whether each bucket holds something, never the value.
+            echo "::error title=Gate cannot run::repo=$GITHUB_REPOSITORY event=$GITHUB_EVENT_NAME secrets.GROQ_API_KEY=$SECRET_SET vars.GROQ_API_KEY=$VAR_SET"
+
+            echo "FAILED: no GROQ_API_KEY reached this job, so the gate"
+            echo "cannot run. The pipeline needs an LLM for routing, SQL and"
+            echo "answers; there is no key-free version to fall back to."
+            echo
+            echo "Job ran on: $GITHUB_REPOSITORY  (event: $GITHUB_EVENT_NAME)"
+            echo "If that is not the repository whose settings page you are"
+            echo "looking at, that is the whole problem."
+            echo
+            echo "Where the name is currently set, in this repository:"
+            echo "  secrets.GROQ_API_KEY : $SECRET_SET"
+            echo "  vars.GROQ_API_KEY    : $VAR_SET"
+            echo
+            if [ "$VAR_SET" = "true" ]; then
+              echo "It is a VARIABLE, not a secret. Variables are printed in"
+              echo "clear text in these logs, so do not read it from there -"
+              echo "delete it and add it again under the Secrets tab."
+            else
+              echo "Neither is set, so it did not land on this repository."
+              echo "Add it under Settings -> Secrets and variables ->"
+              echo "Actions -> Repository secrets, named exactly"
+              echo "GROQ_API_KEY. An Environment secret does not reach a job"
+              echo "that declares no environment, and a Dependabot secret"
+              echo "never reaches Actions at all."
+            fi
+            exit 1
+          fi
+          python -m evalkit.runner --config configs/baseline.yaml
+          python -m evalkit.score --no-judge
+          python -m evalkit.gate
+      - name: Publish the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-report
+          path: reports/*.md
+          if-no-files-found: ignore
