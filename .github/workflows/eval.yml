@@ -67,11 +67,26 @@ jobs:
           # the difference between a 1-minute install and a 10-minute one.
           pip install --index-url https://download.pytorch.org/whl/cpu torch
           pip install -r requirements.txt -r requirements-dev.txt
+      # The real documents are downloaded, not committed, so a fresh runner
+      # has none of them. Without this step the gate indexes 37 generated
+      # chunks and compares the result against a baseline measured over
+      # 3,212 real ones. Cached on the manifest so the government servers
+      # are hit once per corpus change, not once per pull request.
+      - name: Cache the real corpus
+        id: corpus-cache
+        uses: actions/cache@v4
+        with:
+          path: data/policies
+          key: corpus-${{ hashFiles('corpus.py') }}
+      - name: Fetch the real corpus
+        if: steps.corpus-cache.outputs.cache-hit != 'true'
+        run: python corpus.py
+
       - name: Cache the FAISS index and judge verdicts
         uses: actions/cache@v4
         with:
           path: reports/.index-cache
-          key: index-${{ hashFiles('policies_content.py', 'configs/baseline.yaml') }}
+          key: index-${{ hashFiles('policies_content.py', 'corpus.py', 'configs/baseline.yaml') }}
 
       - name: Cache the embedding model
         uses: actions/cache@v4
@@ -80,7 +95,7 @@ jobs:
           key: hf-${{ hashFiles('config.py') }}
       - name: Build data artifacts
         run: python cli.py --setup
-      - name: Run the gated subset
+      - name: Run the gate
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         run: |

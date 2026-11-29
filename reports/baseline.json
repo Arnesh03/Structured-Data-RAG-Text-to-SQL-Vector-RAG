@@ -1,4 +1,6 @@
 {
+  "corpus": "4cc5cdaa2eaf",
+  "dataset_size": 66,
   "metrics": {
     "abstained": 0.3333333333333333,
     "answer_correctness": 0.9814814814814815,

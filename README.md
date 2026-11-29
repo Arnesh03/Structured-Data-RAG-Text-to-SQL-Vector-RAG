@@ -417,3 +417,18 @@ regressions, and a gate that cries wolf gets ignored.
 
 It runs the full set rather than a sample for the same reason: 20 questions
 compared against a baseline over 66 differ by sampling alone.
+
+**Before comparing anything, the gate checks that there is something to
+compare.** A threshold only means something when both numbers were taken over
+the same questions and the same documents, so `reports/baseline.json` records
+the corpus fingerprint and the question count it was measured on, every run
+records its own, and a mismatch stops the gate instead of producing a delta.
+
+That check earns its place. The real documents are downloaded rather than
+committed, so a runner that skips `make corpus` indexes the 37 generated
+chunks instead of 3,212 real ones — and precision@4 is 0.71 on the small
+corpus against 0.37 on the real one. The difference points *upward*, so a gate
+watching for regressions would have called the wrong corpus an improvement.
+Running `make eval` on the 37-chunk index and gating it against the real
+baseline is the demonstration: the threshold check passes, and the
+comparability check refuses.

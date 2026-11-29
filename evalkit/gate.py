@@ -16,6 +16,17 @@ The gate also runs the FULL golden set rather than a sample. Comparing a
 20-question stratified sample against a baseline computed over 66 questions
 is not comparing like with like: precision@k over 11 RAG questions differs
 from precision@k over 26 by sampling alone, before any code changes.
+
+That was a workflow fix, and a workflow file is the wrong place to enforce
+it: anyone can pass --sample and get a green tick over the wrong population.
+So the gate now checks comparability itself, on two axes - the questions
+asked and the documents indexed - and refuses rather than compares when
+either differs. The corpus axis is the one that actually bit: CI builds from
+a gitignored data directory and the real PDFs are downloaded, not committed,
+so without `make corpus` a runner indexes 37 generated chunks instead of
+3,212 real ones. precision@4 is 0.71 on the small corpus and 0.37 on the
+real one - and because that difference points UPWARD, a gate that only looks
+for regressions would have waved it through.
 """
 from __future__ import annotations
 
@@ -38,6 +49,33 @@ DEFAULT_THRESHOLD = 0.08
 # flipped question fails constantly and gets ignored.
 SAFETY_METRICS = ("hallucinated", "sql_invalid")
 SAFETY_THRESHOLD = 0.05
+
+
+def comparable(baseline: dict, run: dict) -> tuple[list[str], list[str]]:
+    """
+    Whether these two runs measure the same thing. Returns (blockers, notes).
+
+    A blocker means the metrics are not comparable and no threshold can
+    rescue them, so the gate stops instead of reporting a delta that reads
+    as a code change but is a change of population.
+
+    An unrecorded value is unknown, not equal: it earns a note, because runs
+    predate this bookkeeping and refusing them would break the gate for a
+    reason that is not a real mismatch.
+    """
+    blockers, notes = [], []
+
+    for field, label, remedy in (
+        ("corpus", "indexed corpus", "run `make corpus` to fetch the real documents"),
+        ("dataset_size", "golden set size", "gate the full set, not a sample"),
+    ):
+        want, got = baseline.get(field), run.get(field)
+        if want is None or got is None:
+            notes.append(f"  {label}: not recorded on both sides, not checked")
+        elif want != got:
+            blockers.append(f"  {label}: baseline {want}, this run {got} - {remedy}")
+
+    return blockers, notes
 
 
 def compare(
@@ -80,15 +118,28 @@ def check(run_id: str, db_path=DEFAULT_DB, threshold: float = DEFAULT_THRESHOLD)
         return 0
 
     payload = json.loads(BASELINE_JSON.read_text())
-    current = TraceStore(db_path).aggregate(run_id)
+    store = TraceStore(db_path)
+    current = store.aggregate(run_id)
 
     if not current:
         print(f"No scores recorded for {run_id}; nothing to compare.", file=sys.stderr)
         return 1
 
+    print(f"Gate for {run_id} against baseline {payload['run_id']}")
+
+    blockers, shape_notes = comparable(payload, store.run_info(run_id) or {})
+    for note in shape_notes:
+        print(note)
+    if blockers:
+        print(f"\nFAILED: this run is not comparable to the baseline")
+        for blocker in blockers:
+            print(blocker)
+        print("\nThe metrics were not compared: a delta across different "
+              "populations measures the population, not the change.")
+        return 1
+
     failures, notes = compare(payload["metrics"], current, threshold)
 
-    print(f"Gate for {run_id} against baseline {payload['run_id']}")
     print(f"  threshold {threshold:.3f}, safety {SAFETY_THRESHOLD:.3f}, "
           f"measured noise floor {NOISE_FLOOR:.3f}")
     for note in notes:
