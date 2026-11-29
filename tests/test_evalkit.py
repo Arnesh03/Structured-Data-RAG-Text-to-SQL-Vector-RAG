@@ -21,6 +21,7 @@ from evalkit.gate import (
     NOISE_FLOOR,
     SAFETY_METRICS,
     SAFETY_THRESHOLD,
+    comparable,
     compare,
 )
 from evalkit.judge_validate import cohens_kappa
@@ -347,6 +348,80 @@ def test_safety_metrics_are_held_to_a_tighter_bar():
 
     failures, _ = compare({"faithfulness": 0.90}, {"faithfulness": 0.90 - between})
     assert failures == [], "an ordinary metric at the same delta must not"
+
+
+# ── Comparability: is this delta even meaningful? ─────────────────────
+
+def test_a_run_over_the_same_population_is_comparable():
+    base = {"corpus": "4cc5cdaa2eaf", "dataset_size": 66}
+    blockers, _ = comparable(base, dict(base))
+    assert blockers == []
+
+
+def test_a_run_over_a_different_corpus_is_refused():
+    """
+    The bug this exists to catch: CI builds from a gitignored data directory,
+    so without `make corpus` it indexes the 37 generated chunks and the
+    baseline was measured over 3,212 real ones. precision@4 is 0.71 on the
+    small corpus against 0.37 on the real one - a 35-point gap that points
+    UPWARD, so a gate looking only for regressions calls it an improvement.
+    """
+    blockers, _ = comparable(
+        {"corpus": "4cc5cdaa2eaf", "dataset_size": 66},
+        {"corpus": "nocorpus", "dataset_size": 66},
+    )
+    assert len(blockers) == 1
+    assert "corpus" in blockers[0]
+    assert "make corpus" in blockers[0], "a blocker has to say how to fix it"
+
+
+def test_a_sampled_run_is_refused():
+    # The --sample 20 mistake, now enforced in code rather than in a YAML
+    # file that any workflow edit can undo.
+    blockers, _ = comparable(
+        {"corpus": "abc", "dataset_size": 66},
+        {"corpus": "abc", "dataset_size": 20},
+    )
+    assert len(blockers) == 1
+    assert "golden set size" in blockers[0]
+
+
+def test_an_unrecorded_population_is_a_note_not_a_blocker():
+    # Runs predate this bookkeeping. Unknown is not a mismatch, and refusing
+    # them would break the gate for a reason that is not a real one.
+    blockers, notes = comparable(
+        {"corpus": None, "dataset_size": 66}, {"corpus": "abc", "dataset_size": 66}
+    )
+    assert blockers == []
+    assert any("corpus" in note for note in notes)
+
+
+def test_both_axes_are_reported_together():
+    # One run, two reasons. Fixing one and discovering the other on the next
+    # CI pass wastes a full pipeline run.
+    blockers, _ = comparable(
+        {"corpus": "abc", "dataset_size": 66},
+        {"corpus": "nocorpus", "dataset_size": 20},
+    )
+    assert len(blockers) == 2
+
+
+def test_the_committed_baseline_records_its_population():
+    # Without these the gate silently degrades to notes-only and compares
+    # anything against anything.
+    import json
+
+    from evalkit.report import BASELINE_JSON
+
+    payload = json.loads(BASELINE_JSON.read_text())
+    assert payload.get("corpus"), "the committed baseline must name its corpus"
+    assert payload.get("dataset_size"), "...and how many questions it asked"
+
+
+def test_a_run_records_the_corpus_it_indexed(tmp_path):
+    store = TraceStore(tmp_path / "t.db")
+    run_id = store.start_run(EvalConfig.from_dict({"name": "baseline"}), "g.jsonl", 3)
+    assert store.run_info(run_id)["corpus"]
 
 
 def test_a_metric_missing_from_the_run_is_a_note_not_a_failure():

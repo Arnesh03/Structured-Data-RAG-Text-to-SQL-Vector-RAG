@@ -210,9 +210,22 @@ def compare(run_ids: list[str], db_path=DEFAULT_DB) -> str:
 
 
 def save_baseline(run_id: str, db_path=DEFAULT_DB) -> None:
-    """Commit a run's metrics as the gate CI compares against."""
+    """
+    Commit a run's metrics as the gate CI compares against.
+
+    The metrics alone are not enough. A number is only comparable to another
+    number taken over the same questions and the same documents, so the
+    baseline carries the population it was measured on and the gate refuses
+    to compare across a change in either.
+    """
     store = TraceStore(db_path)
-    payload = {"run_id": run_id, "metrics": store.aggregate(run_id)}
+    info = store.run_info(run_id) or {}
+    payload = {
+        "run_id": run_id,
+        "corpus": info.get("corpus"),
+        "dataset_size": info.get("dataset_size"),
+        "metrics": store.aggregate(run_id),
+    }
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
     BASELINE_JSON.write_text(json.dumps(payload, indent=2, sort_keys=True))
     print(f"wrote {BASELINE_JSON} from {run_id}")

@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS runs (
     git_dirty     INTEGER,
     dataset_path  TEXT,
     dataset_size  INTEGER,
+    corpus        TEXT,
     started_at    TEXT NOT NULL,
     finished_at   TEXT,
     notes         TEXT
@@ -100,6 +101,20 @@ class TraceStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
             conn.executescript(SCHEMA)
+            self._migrate(conn)
+
+    @staticmethod
+    def _migrate(conn) -> None:
+        """
+        Additive migrations for databases created by an earlier version.
+
+        CREATE TABLE IF NOT EXISTS does nothing to a table that already
+        exists, so a new column has to be added explicitly. Old rows keep
+        NULL, which readers must treat as "unknown", never as "matches".
+        """
+        existing = {row["name"] for row in conn.execute("PRAGMA table_info(runs)")}
+        if "corpus" not in existing:
+            conn.execute("ALTER TABLE runs ADD COLUMN corpus TEXT")
 
     @contextmanager
     def _connect(self):
@@ -114,16 +129,23 @@ class TraceStore:
     # ── Runs ──────────────────────────────────────────────────────────
 
     def start_run(self, config, dataset_path: str, dataset_size: int) -> str:
+        # Which documents were in the index matters as much as the config: the
+        # same settings over a different corpus produce different retrieval
+        # numbers, and a comparison across the two is meaningless. Recorded at
+        # run time rather than read off disk later, because disk changes.
+        from corpus import fingerprint
+
         run_id = f"{config.name}-{uuid.uuid4().hex[:8]}"
         sha, dirty = git_state()
         with self._connect() as conn:
             conn.execute(
                 "INSERT INTO runs (run_id, config_name, config_hash, config_json,"
-                " git_sha, git_dirty, dataset_path, dataset_size, started_at, notes)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?)",
+                " git_sha, git_dirty, dataset_path, dataset_size, corpus,"
+                " started_at, notes)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 (run_id, config.name, config.config_hash,
                  json.dumps(config.as_dict, sort_keys=True), sha, int(dirty),
-                 str(dataset_path), dataset_size, _now(), config.notes),
+                 str(dataset_path), dataset_size, fingerprint(), _now(), config.notes),
             )
         return run_id
 
