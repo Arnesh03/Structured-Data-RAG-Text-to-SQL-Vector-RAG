@@ -18,7 +18,7 @@
     "route_correct": 1.0,
     "sql_attempted": 1.0,
     "sql_exact_match": 0.0,
-    "sql_execution_accuracy": 0.5357142857142857,
+    "sql_execution_accuracy": 0.8928571428571429,
     "sql_invalid": 0.0
   },
   "run_id": "baseline-5d8d95aa"

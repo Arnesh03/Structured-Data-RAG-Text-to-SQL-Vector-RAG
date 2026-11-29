@@ -367,12 +367,16 @@ def test_gate_fails_a_real_regression():
 def test_gate_ignores_movement_inside_the_noise_floor():
     """
     The number that matters: two runs of an UNCHANGED pipeline moved SQL
-    execution accuracy 0.481 -> 0.536. A gate that fails on a swing that size
+    execution accuracy 0.852 -> 0.893. A gate that fails on a swing that size
     is reporting model variance as a regression.
+
+    These were 0.481 -> 0.536 when the comparator compared at 4 decimals. The
+    drift shrank from 5.4 points to 4.1 when the precision was fixed, because
+    part of the "variance" was formatting.
     """
     failures, _ = compare(
-        {"sql_execution_accuracy": 0.536},
-        {"sql_execution_accuracy": 0.481},  # the same drift, downwards
+        {"sql_execution_accuracy": 0.893},
+        {"sql_execution_accuracy": 0.852},  # the same drift, downwards
     )
     assert failures == [], "the measured noise floor must not trip the gate"
 
@@ -400,6 +404,77 @@ def test_safety_metrics_are_held_to_a_tighter_bar():
 
     failures, _ = compare({"faithfulness": 0.90}, {"faithfulness": 0.90 - between})
     assert failures == [], "an ordinary metric at the same delta must not"
+
+
+# ── The comparison rule itself ────────────────────────────────────────
+
+def test_floats_compare_at_the_precision_the_prompt_mandates():
+    """
+    The prompt tells the model to round monetary aggregates to 2 decimals.
+    The comparator compared at 4, so 9 of 13 SQL failures in run
+    baseline-5d8d95aa were the model obeying its instructions. Nothing in the
+    suite pinned the precision, so moving it broke no test - which is how a
+    load-bearing constant ends up wrong.
+    """
+    from evalkit.evaluators.sql import FLOAT_PRECISION, normalize_rows
+
+    assert FLOAT_PRECISION == 2, "the prompt's precision, not an arbitrary one"
+
+    gold = [("Asthma", 15.682142857)]
+    rounded = [("Asthma", 15.68)]
+    assert normalize_rows(rounded, False) == normalize_rows(gold, False)
+
+
+def test_a_difference_larger_than_the_precision_is_still_caught():
+    # Loosening the comparison must not stop it comparing.
+    from evalkit.evaluators.sql import normalize_rows
+
+    assert normalize_rows([("Asthma", 15.68)], False) != \
+        normalize_rows([("Asthma", 15.71)], False)
+
+
+def test_the_golden_set_agrees_with_the_prompt_on_percentages():
+    """
+    q_sql_005 asked for a "share" and its gold returned a fraction, while the
+    prompt mandates ROUND(100.0 * ...). The question was underspecified, so
+    the question was fixed; this pins that they now agree.
+    """
+    records = {r.id: r for r in GoldenSet.load().records}
+    record = records["q_sql_005"]
+    assert "percentage" in record.question.lower()
+    assert "100.0 *" in record.gold_sql
+
+
+def test_no_gold_query_cuts_a_top_n_inside_a_tie():
+    """
+    A label whose value depends on SQLite's tie-break order is not a label.
+    q_sql_007 nearly became one: counting DISTINCT patients ties four
+    hospitals on 7 and LIMIT 5 takes three of them arbitrarily.
+    """
+    import re
+
+    from sql_chain import run_query
+
+    for record in GoldenSet.load().records:
+        if not (record.gold_sql and "limit" in record.gold_sql.lower()):
+            continue
+        match = re.search(r"limit\s+(\d+)", record.gold_sql, re.I)
+        limit = int(match.group(1))
+        if limit == 1:
+            continue
+        _columns, rows = run_query(record.gold_sql)
+        if len(rows) < limit:
+            continue
+        # One more row than the limit, to see what sits just past the cut.
+        wider = re.sub(r"limit\s+\d+", f"LIMIT {limit + 1}", record.gold_sql, flags=re.I)
+        _columns, extra = run_query(wider)
+        if len(extra) <= limit:
+            continue
+        last_in, first_out = rows[-1][-1], extra[limit][-1]
+        assert last_in != first_out, (
+            f"{record.id}: the row at the LIMIT boundary ties with the one "
+            f"after it ({last_in}), so which rows come back is arbitrary"
+        )
 
 
 # ── Diagnosis: why the SQL arm failed ─────────────────────────────────

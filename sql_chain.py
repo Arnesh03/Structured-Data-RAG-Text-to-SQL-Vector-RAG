@@ -55,8 +55,9 @@ Rules:
 - For a percentage or share, compute it in the query with
   ROUND(100.0 * COUNT(*) / (SELECT COUNT(*) FROM admissions), 2).
 - Give aggregate columns readable aliases (e.g. AS total_billing).
-- Order results in the way that makes the answer easy to read, usually by the
-  aggregate descending.
+- When grouping by a time period (`admission_month`, `admission_year`), order
+  by that period so the series reads chronologically. Otherwise order by the
+  aggregate descending, which is what makes the answer easy to read.
 
 Schema:
 {schema}
