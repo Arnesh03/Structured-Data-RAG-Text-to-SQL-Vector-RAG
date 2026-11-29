@@ -101,6 +101,13 @@ jobs:
       - name: Run the gate
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          # Diagnostics for the failure message below: WHETHER each bucket
+          # holds something, never what. A key added to the Variables tab
+          # instead of the Secrets tab is the easy mistake - they sit on the
+          # same settings page - and from inside the job the two look
+          # identical to a plain emptiness check.
+          SECRET_SET: ${{ secrets.GROQ_API_KEY != '' }}
+          VAR_SET: ${{ vars.GROQ_API_KEY != '' }}
         run: |
           # Fail, do not skip. This step exited 0 without running twice in a
           # row and reported a green tick both times, which is the precise
@@ -108,11 +115,26 @@ jobs:
           # nothing. Forks are excluded by the job's `if:` above, so a
           # missing key here means the repository is misconfigured.
           if [ -z "$GROQ_API_KEY" ]; then
-            echo "FAILED: no GROQ_API_KEY secret, so the gate cannot run."
-            echo "The pipeline needs an LLM for routing, SQL and answers;"
-            echo "there is no key-free version of it to fall back to."
-            echo "Add the secret under Settings -> Secrets and variables ->"
-            echo "Actions, named exactly GROQ_API_KEY."
+            echo "FAILED: no GROQ_API_KEY reached this job, so the gate"
+            echo "cannot run. The pipeline needs an LLM for routing, SQL and"
+            echo "answers; there is no key-free version to fall back to."
+            echo
+            echo "Where the name is currently set, in this repository:"
+            echo "  secrets.GROQ_API_KEY : $SECRET_SET"
+            echo "  vars.GROQ_API_KEY    : $VAR_SET"
+            echo
+            if [ "$VAR_SET" = "true" ]; then
+              echo "It is a VARIABLE, not a secret. Variables are printed in"
+              echo "clear text in these logs, so do not read it from there -"
+              echo "delete it and add it again under the Secrets tab."
+            else
+              echo "Neither is set, so it did not land on this repository."
+              echo "Add it under Settings -> Secrets and variables ->"
+              echo "Actions -> Repository secrets, named exactly"
+              echo "GROQ_API_KEY. An Environment secret does not reach a job"
+              echo "that declares no environment, and a Dependabot secret"
+              echo "never reaches Actions at all."
+            fi
             exit 1
           fi
           python -m evalkit.runner --config configs/baseline.yaml
