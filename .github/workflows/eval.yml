@@ -108,6 +108,18 @@ jobs:
           # identical to a plain emptiness check.
           SECRET_SET: ${{ secrets.GROQ_API_KEY != '' }}
           VAR_SET: ${{ vars.GROQ_API_KEY != '' }}
+          # Named guesses, not an enumeration: the repository is public, so
+          # listing every secret it holds would publish which services it
+          # integrates. These are the near misses worth ruling out - GROK
+          # and GROQ are one keystroke apart - reported as true/false by a
+          # name written here, so nothing is discovered and nothing read.
+          NEAR_MISSES: >-
+            GROK_API_KEY=${{ secrets.GROK_API_KEY != '' }}
+            GROQ_KEY=${{ secrets.GROQ_KEY != '' }}
+            GROQ_APIKEY=${{ secrets.GROQ_APIKEY != '' }}
+            GROQ_API=${{ secrets.GROQ_API != '' }}
+            GROQ_TOKEN=${{ secrets.GROQ_TOKEN != '' }}
+            GROQ_API_TOKEN=${{ secrets.GROQ_API_TOKEN != '' }}
         run: |
           # Fail, do not skip. This step exited 0 without running twice in a
           # row and reported a green tick both times, which is the precise
@@ -119,15 +131,20 @@ jobs:
             # on the pull request itself and in the checks API, where a
             # reader does not have to open the log to see why this failed.
             # Only whether each bucket holds something, never the value.
-            echo "::error title=Gate cannot run::secrets.GROQ_API_KEY=$SECRET_SET vars.GROQ_API_KEY=$VAR_SET"
+            echo "::error title=Gate cannot run::repo=$GITHUB_REPOSITORY event=$GITHUB_EVENT_NAME secrets.GROQ_API_KEY=$SECRET_SET vars.GROQ_API_KEY=$VAR_SET near-misses: $NEAR_MISSES"
 
             echo "FAILED: no GROQ_API_KEY reached this job, so the gate"
             echo "cannot run. The pipeline needs an LLM for routing, SQL and"
             echo "answers; there is no key-free version to fall back to."
             echo
+            echo "Job ran on: $GITHUB_REPOSITORY  (event: $GITHUB_EVENT_NAME)"
+            echo "If that is not the repository whose settings page you are"
+            echo "looking at, that is the whole problem."
+            echo
             echo "Where the name is currently set, in this repository:"
             echo "  secrets.GROQ_API_KEY : $SECRET_SET"
             echo "  vars.GROQ_API_KEY    : $VAR_SET"
+            echo "  near misses          : $NEAR_MISSES"
             echo
             if [ "$VAR_SET" = "true" ]; then
               echo "It is a VARIABLE, not a secret. Variables are printed in"
