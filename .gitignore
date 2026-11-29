@@ -49,7 +49,17 @@ web/tsconfig.tsbuildinfo
 !finetune/data/
 finetune/data/*_prompted.jsonl
 finetune/data/prompt_*.txt
-finetune/runs/
+# Adapters and checkpoints: hundreds of MB, rebuildable from the script.
+# Excluding the directory itself would stop git looking inside it at all, so
+# the contents are excluded instead and the generated SQL is let back in. It
+# is a few KB, and it is the evidence for every number in EXPERIMENTS.md:
+# without it those are numbers in a table that nobody can check.
+finetune/runs/*
+!finetune/runs/*.jsonl
+# Raw training logs pulled back from the GPU box: megabytes of progress-bar
+# carriage returns. The readable record is finetune/EXPERIMENTS.md, which is
+# tracked.
+finetune/logs/
 
 # Eval harness working files (the golden set and reports/baseline.json ARE tracked)
 reports/.cache/
