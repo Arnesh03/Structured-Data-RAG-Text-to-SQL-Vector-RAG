@@ -54,12 +54,29 @@ def score_run(run_id: str, dataset_path=GOLDEN_SET, db_path=DEFAULT_DB,
             if detail:
                 details[evaluator.name] = detail
 
+        # Recorded for every trace, so the error rate is a metric rather than
+        # something a reader has to go looking for. A run where the provider
+        # rate-limited half the questions still produces a full set of
+        # plausible numbers over a smaller denominator - one such run read
+        # 0.889 against 0.750 and the "improvement" was four hard questions
+        # dropping out of the sample.
+        metrics["errored"] = 0.0 if trace.get("ok") else 1.0
+
         if metrics:
             store.write_scores(run_id, record.id, metrics, details)
 
     aggregate = store.aggregate(run_id)
     for metric, value in aggregate.items():
         print(f"  {metric:<26} {value:.3f}")
+
+    errored = aggregate.get("errored", 0.0)
+    if errored > 0:
+        failed = round(errored * len(traces))
+        print(f"\n  WARNING: {failed} of {len(traces)} questions errored "
+              f"({errored:.1%}). Every metric above is computed over the rest,"
+              f"\n  so this run is NOT comparable to a clean one - the "
+              f"denominator differs and the questions that dropped out were "
+              f"not a random sample.", file=sys.stderr)
     return aggregate
 
 

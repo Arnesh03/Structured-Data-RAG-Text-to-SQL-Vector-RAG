@@ -631,6 +631,22 @@ def test_an_empty_prediction_is_semantic_not_formatting():
     assert classify([("a", 1)], [], "SELECT k, v FROM t") == SEMANTIC
 
 
+def test_a_run_with_errored_questions_is_refused():
+    """
+    The near miss: a rate-limited run scored 0.889 against a clean 0.750 and
+    looked like an improvement. Seven of its 25 questions had 429'd, so the
+    metrics were computed over 18 and the four hard questions that dropped
+    out were not a random sample.
+    """
+    base = {"corpus": "abc", "dataset_size": 22}
+    blockers, _ = comparable(base, dict(base, errored_rate=0.28))
+    assert len(blockers) == 1
+    assert "errored" in blockers[0]
+
+    blockers, _ = comparable(base, dict(base, errored_rate=0.0))
+    assert blockers == []
+
+
 # ── Comparability: is this delta even meaningful? ─────────────────────
 
 def test_a_run_over_the_same_population_is_comparable():
