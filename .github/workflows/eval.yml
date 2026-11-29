@@ -115,6 +115,12 @@ jobs:
           # nothing. Forks are excluded by the job's `if:` above, so a
           # missing key here means the repository is misconfigured.
           if [ -z "$GROQ_API_KEY" ]; then
+            # As an ::error:: annotation, not just stdout. Annotations show
+            # on the pull request itself and in the checks API, where a
+            # reader does not have to open the log to see why this failed.
+            # Only whether each bucket holds something, never the value.
+            echo "::error title=Gate cannot run::secrets.GROQ_API_KEY=$SECRET_SET vars.GROQ_API_KEY=$VAR_SET"
+
             echo "FAILED: no GROQ_API_KEY reached this job, so the gate"
             echo "cannot run. The pipeline needs an LLM for routing, SQL and"
             echo "answers; there is no key-free version to fall back to."
