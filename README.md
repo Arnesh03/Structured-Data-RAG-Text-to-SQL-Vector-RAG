@@ -496,13 +496,28 @@ What transfers is the reliability: malformed SQL falls from 0.273 to 0.045.
 The useful conclusion is a router — small model for the routine majority,
 large model for anything structurally unfamiliar — not a replacement.
 
-**And the refusal items found a real problem.** `hallucinated` is 1.000 on
-the hard set: asked which doctor has the best patient recovery rate, against
-a schema with no outcome column at all, the pipeline answered *"Doctor
-Melissa Brown... **100.00 %** recovery rate across **7** admissions"*. The
-SQL arm has no refusal path and attempts everything routed to it. That was a
-known gap; it is now a measured one, and it is the most important thing in
-this README.
+**The refusal items found a real problem, and it is fixed.** `hallucinated`
+was 1.000 on the hard set: asked which doctor has the best patient recovery
+rate, against a schema with no outcome column at all, the pipeline answered
+*"Doctor Melissa Brown... **100.00 %** recovery rate across **7**
+admissions"*. It invented the metric, computed a number, and attached a real
+name from the data to a clinical claim.
+
+The SQL arm can now decline. The model emits `CANNOT_ANSWER: <what is
+missing>` instead of a query, and a deterministic guard rejects the other
+shape this took — `NULL AS <alias>`, a column conjured from a literal and
+given the name the question asked for. `hallucinated` is **0.000**,
+`route_correct` went to 1.000, and **no answerable question is wrongly
+refused**.
+
+It cost about 10 points of execution accuracy on the hard set (0.857 against
+0.750 averaged over two runs), which is above that set's measured 4.5-point
+noise floor and so probably real: three questions started adding or dropping
+output columns once ~80 words of new instruction competed with the
+formatting rules. That trade — ten points on hard queries against a system
+that does not fabricate clinical outcomes — is stated here rather than
+buried, because it is the kind of thing a reader should get to disagree
+with.
 
 ### The CI gate
 
