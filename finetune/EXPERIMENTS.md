@@ -147,5 +147,64 @@ similarity 0.89.
 
 ### Results
 
-_Training in progress. Results to follow under the same two comparator
-rules, against the same 28 held-out questions._
+**11m 00s** on one H200, 657 steps, train_loss 0.0068.
+
+| | strict (4 dp) | 2 dp | invalid SQL | p50 | p95 | tok/s |
+| --- | --- | --- | --- | --- | --- | --- |
+| hosted Llama (`baseline-5d8d95aa`) | 0.536 | 0.857 | 0.000 | — | — | — |
+| Qwen2.5-Coder-1.5B base | 0.750 | 0.786 | 0.107 | 0.42s | 0.96s | 80.4 |
+| run 1 | 0.643 | 0.750 | 0.000 | 0.29s | 0.42s | 90.3 |
+| **run 2** | 0.714 | **0.893** | **0.000** | **0.28s** | 0.65s | 83.4 |
+
+### What it taught
+
+**Both fixes worked, and the evidence is in the failure buckets, not the
+headline number.** Run 1 had four genuine errors. Run 2 has none:
+
+| cause | run 1 | run 2 |
+| --- | --- | --- |
+| genuine semantic difference | 4 | **0** |
+| rounding only | 3 | 5 |
+| row order only | 2 | 2 |
+| unit scaling | 1 | 1 |
+| invalid SQL | 0 | 0 |
+
+`q_sql_020` now writes `WHERE age > 60` instead of inventing
+`age_group = '60+'`. `q_sql_024`, `q_sql_003` and `q_sql_021` now cap their
+ranking queries at one row. Those are precisely the four cases the two new
+template families were built for, and 384 `LIMIT 1` pairs plus 188
+comparison filters moved all four.
+
+**Every remaining failure is the harness's own prompt-versus-gold conflict.**
+Five rounding, two row order, one unit scaling. The model is doing what the
+prompt tells it; the gold queries do something else. On the comparator that
+does not count formatting as error, a 1.5B model fine-tuned for eleven
+minutes scores **0.893 against the hosted model's 0.857** — with no invalid
+SQL and sub-second generation.
+
+**The split fix did NOT work, and that matters more than the win.**
+`eval_loss` 3.77e-05, token accuracy **1.000** — the same uninformative
+result as the random split. Holding out whole `template:column` groups was
+not enough, and the reason is structural: in templated data the question
+determines the query compositionally, so a shape plus a column name is
+enough to reconstruct the SQL exactly. **No split of a templated corpus can
+validate a model trained on it.** The only validation here that carries
+information is the 28 golden questions, which a person wrote independently.
+
+That is worth stating plainly because it cuts against the obvious instinct:
+generating more synthetic data would raise nothing but confidence. The
+measurement has to come from outside the generator.
+
+**Still not an apples-to-apples latency claim.** The hosted p50 of 12.49s is
+the full pipeline — route call, SQL call, answer call, network. 0.28s here is
+SQL generation on a local H200. Isolating the hosted SQL call is still
+required before any speedup figure is quoted.
+
+### Next, in order of value
+
+1. Settle the prompt-versus-gold conflict. All 8 remaining failures are
+   there, and no amount of training will move them.
+2. Isolate the hosted SQL-generation call so the latency comparison means
+   something.
+3. Serve the adapter (vLLM on this box) and measure throughput under
+   concurrency, which is where a local small model actually pays off.
